@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.2 (20/12/2026), ainda não executada na Jaci. A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S8** (seção 6).
+Versão 0.3 (23/12/2026), ainda não executada na Jaci. A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S9** (seção 6).
 
 ## 1. Para que serve
 
@@ -14,7 +14,7 @@ Antes de medir quanto custaria acrescentar um modelo de dinâmica de vegetação
 | **C0** | MONAN-A sozinho (`atmosphere_model` autônomo, sem acoplador) | 128 | quanto custa a atmosfera sem nenhum acoplamento? |
 | **C1** | sistema acoplado MONAN-A + MOM6 + SIS2, concorrente, `split` | 128 + 20 + 4 = 152 | quanto custa o mesmo período com o acoplamento de produção? |
 
-A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo oceano.
+A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo componente mais lento em tempo de parede (hoje, o oceano; ver o quadro abaixo).
 
 Os números de C1 servem depois de referência para o experimento com vegetação (C2), seja ela um componente novo do acoplador, seja ela parte do núcleo do MONAN-A.
 
@@ -45,14 +45,17 @@ A decomposição que o extrator calcula:
 
 | Custo | Conta | Comentário |
 | --- | --- | --- |
-| sobrecusto total do acoplamento | parede(C1) − parede(C0) | inclui a espera pelo oceano, que é o gargalo hoje |
+| sobrecusto total do acoplamento | parede(C1) − parede(C0) | inclui a espera pelo componente mais lento em tempo de parede (hoje, o oceano com 20 PETs) |
+| custo computacional de cada componente | Run × PETs (PET·s) | mostra qual componente consome mais máquina (hoje, a atmosfera); não é o mesmo que o mais lento |
 | cap da atmosfera | Run do MPAS em C1 − `time integration` de C0 | binning para a grade de 1°, `inject_ocean_cells`, cópia de estados |
 | mediador | Run do MED em C1 | fluxos bulk NCAR, regrid interno, extrapolação |
 | cada conector | Run do `<A>-TO-<B>` em C1 | redistribuição e interpolação entre blocos de PETs |
 | por troca | custo ÷ número de chamadas | com `dt_coupling = 3600`, 24 trocas por dia |
 | por campo (estimado) | custo do conector por troca ÷ número de campos | ver S6 |
 
-**Exemplo de leitura (números ilustrativos, não medidos).** Se C0 levar 97 s, a atmosfera em C1 tiver 93 s de Run e o `time integration` de C0 for 84 s, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
+**Exemplo de leitura.** Os 93 s da atmosfera são medidos (128 + 20 + 4, 24/09/2026, `docs/uso-analisa-balanceamento.md`, seção 9.1); os demais números são ilustrativos. Se C0 levar 97 s, a atmosfera em C1 tiver 93 s de Run e o `time integration` de C0 for 84 s, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
+
+**Mais caro não é o mesmo que mais lento.** Na referência medida de 24/09/2026 (128 + 20 + 4, 24 trocas), a atmosfera levou 93 s e o oceano 117 s de cálculo; o gelo ficou abaixo de 6 s. Em custo computacional, a atmosfera é de longe a mais cara: 93 s × 128 PETs ≈ 11 900 PET·s, contra 117 s × 20 PETs ≈ 2 340 PET·s do oceano, cerca de cinco vezes mais. É por isso que ela recebe 128 PETs. Mesmo assim, com essa divisão, o oceano termina o passo depois dela, e a atmosfera espera cerca de 24 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de parede e o mais caro em PET·s.
 
 ## 3. Como usar
 
@@ -154,6 +157,7 @@ As etapas só locais (`zero_med_fluxes`, `ice_fraction_without_sis2`, `apply_nat
 | S6 | todos os campos de um conector custam o mesmo (todos 2D, bilineares, entre o mesmo par de grades) | `extrai_custo_base.py` | listar os métodos no relatório dos conectores do PET 0 |
 | S7 | o `time integration` do MPAS em C1 é comparável ao de C0, apesar de o cap chamar o núcleo em blocos de 60 passos | `extrai_custo_base.py` | a tabela de timers do `log.atmosphere.0000.out` de C1 aparece em `custo_base.json` (`timers_mpas_c1`) |
 | S8 | as regiões do `coupler_trace` aparecem no summary aninhadas na fase do componente, com o nome exato passado a `ESMF_TraceRegionEnter` | `extrai_custo_base.py` | procurar `MED:` e `regrid:` no `custo_base_regioes.csv` |
+| S9 | o tempo de cada conector é transferência, sem espera embutida (o mediador ocupa todos os PETs, e um PET que termina antes pode esperar dentro do conector de saída) | `extrai_custo_base.py` (usa o máximo entre PETs) | comparar `Min (s)` e `Max (s)` do conector no `custo_base_regioes.csv` e os PETs de cada um; se o máximo vier de PETs da atmosfera e o mínimo de PETs do oceano, usar o mínimo no custo por campo |
 
 ## 7. Arquivos
 
