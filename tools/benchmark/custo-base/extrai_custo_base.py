@@ -393,11 +393,12 @@ def _tempos_conectores(regs: List[Regiao]) -> Dict[str, float]:
 def le_perfis_por_pet(c1: Path) -> Tuple[Dict[int, Dict[str, float]], str]:
     """Tempo de Run de cada componente e conector em cada PET, sem as chamadas
     da inicialização, e a fonte lida. Procura, nesta ordem, as tabelas
-    'Region Timings' nos logs dos PETs (C1/logs/PET*.esmApp.log ou
-    C1/PET*.esmApp.log) e os arquivos ESMF_Profile.NNN. Vazio se nenhum
+    'Region Timings' nos logs dos PETs (C1/logs/PET*.esmApp.log,
+    C1/PET*.esmApp.log ou os recortes em C1/perfil_pet/) e os arquivos ESMF_Profile.NNN. Vazio se nenhum
     existe (saída ESMF_RUNTIME_PROFILE_OUTPUT sem TEXT)."""
     out: Dict[int, Dict[str, float]] = {}
-    logs = sorted(c1.glob("logs/PET*.esmApp.log")) or sorted(c1.glob("PET*.esmApp.log"))
+    logs = (sorted(c1.glob("logs/PET*.esmApp.log")) or sorted(c1.glob("PET*.esmApp.log"))
+            or sorted(c1.glob("perfil_pet/PET*.esmApp.log")))
     for f in logs:
         try:
             pet, _c, regs = le_perfil_log_pet(f)
@@ -639,7 +640,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             w.writerow([r.nome, r.profundidade, r.pai or ""] +
                        [r.valores.get(c, "") for c in _cols[1:]])
     por_comp = custos_por_componente(regioes)
-    campos = campos_por_conector(c1 / "logs")
+    campos = campos_por_conector(c1 / "logs") or campos_por_conector(c1 / "perfil_pet")
     grupos = grupos_de_pets(info)
     por_pet, fonte_por_pet = le_perfis_por_pet(c1)
 

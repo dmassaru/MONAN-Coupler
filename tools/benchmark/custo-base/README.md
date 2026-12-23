@@ -182,7 +182,15 @@ Sem as tabelas por PET, só com o summary, vale a regra da versão 0.4:
 | o PET do mínimo é da origem | mínimo (piso: o PET mais rápido da origem) |
 | nenhum dos casos | N/D |
 
-Onde ficam as tabelas por PET: com a saída `TEXT` e `log_kind = 'multi'` (exigido pelo benchmark), o ESMF 8.9.1 grava a tabela de cada PET no próprio log do PET, depois da linha `**** Region Timings ****`, com as colunas Region, Count, Total, Self, Mean, Min e Max; não cria `ESMF_Profile.NNN` (esses arquivos só aparecem com `log_kind` igual a `none` ou `multi_on_error`). O extrator lê primeiro os logs (`C1/logs/PET*.esmApp.log`, para onde o `run_esmApp.jaci` os move, ou `C1/PET*.esmApp.log`) e, se não houver tabela neles, os `ESMF_Profile.NNN`. O relatório diz qual fonte usou. Para conferir na Jaci:
+Onde ficam as tabelas por PET: com a saída `TEXT` e `log_kind = 'multi'` (exigido pelo benchmark), o ESMF 8.9.1 grava a tabela de cada PET no próprio log do PET, depois da linha `**** Region Timings ****`, com as colunas Region, Count, Total, Self, Mean, Min e Max; não cria `ESMF_Profile.NNN` (esses arquivos só aparecem com `log_kind` igual a `none` ou `multi_on_error`). O extrator lê primeiro os logs (`C1/logs/PET*.esmApp.log`, para onde o `run_esmApp.jaci` os move, `C1/PET*.esmApp.log` ou os recortes em `C1/perfil_pet/`) e, se não houver tabela neles, os `ESMF_Profile.NNN`. Os logs inteiros ocupam cerca de 32 MB por rodada; para levar só o necessário, recorte as linhas `CPL-REL` (campos dos conectores) e a tabela: 
+```bash
+mkdir -p C1/perfil_pet
+for f in C1/logs/PET*.esmApp.log; do
+  { grep "CPL-REL" "$f"; sed -n '/Region Timings/,$p' "$f"; } > C1/perfil_pet/"$(basename "$f")"
+done
+```
+
+O relatório diz qual fonte usou. Para conferir na Jaci:
 
 ```bash
 ls C1/ESMF_Profile.* | wc -l                                  # 1: só o summary
