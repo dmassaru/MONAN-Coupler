@@ -24,7 +24,8 @@ Decomposição do custo (ver README.md, seção 4):
   sobrecusto do acoplamento  = parede(C1) - parede(C0)
   custo do cap da atmosfera  = Run(MPAS em C1) - integração(C0)
   custo do mediador          = Run(MED)          (perfil do ESMF)
-  custo de cada conector     = Run(<A>-TO-<B>)   (perfil do ESMF)
+  custo de cada conector     = transferência, medida nos PETs da origem
+                               (a espera embutida no conector sai à parte)
   custo por troca            = custo / chamadas
   custo por campo (estimado) = custo do conector / campos do conector
   custo computacional        = Run x PETs do componente (PET.s)
@@ -52,7 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-VERSAO = "0.3"
+VERSAO = "0.4"
 
 # ---------------------------------------------------------------------------
 # Perfil do ESMF
@@ -147,6 +148,9 @@ class CustoFase:
     media_s: Optional[float]
     max_s: Optional[float]
     min_s: Optional[float]
+    min_pet: Optional[int] = None
+    max_pet: Optional[int] = None
+    na_inicializacao: bool = False
 
     @property
     def total_max_s(self) -> Optional[float]:
@@ -169,9 +173,49 @@ def custos_por_componente(regioes: List[Regiao]) -> Dict[str, List[CustoFase]]:
             media_s=_valor(r, "Mean", "Total"),
             max_s=_valor(r, "Max (s)", "Max"),
             min_s=_valor(r, "Min (s)", "Min"),
+            min_pet=_pet(r, "Min PET"),
+            max_pet=_pet(r, "Max PET"),
+            na_inicializacao=_na_inicializacao(r),
         )
         out.setdefault(comp, []).append(cf)
     return out
+
+
+def _pet(r: Regiao, coluna: str) -> Optional[int]:
+    v = r.valores.get(coluna)
+    return int(v) if v is not None else None
+
+
+def _eh_fase_init(fase: str) -> bool:
+    f = fase.lower()
+    return f.startswith(("init", "ipdv"))
+
+
+def _na_inicializacao(r: Regiao) -> bool:
+    """A região está dentro de uma fase de inicialização ('[ESM] Init 1').
+
+    O NUOPC executa os conectores uma vez durante a inicialização (troca dos
+    dados iniciais); essa chamada aparece como '[X-TO-Y] RunPhase1' dentro de
+    '[ESM] Init 1' e não é uma troca do ciclo de acoplamento."""
+    for nome in r.caminho:
+        m = _RE_REGIAO.match(nome)
+        if m and _eh_fase_init(m.group("fase").strip()):
+            return True
+    return False
+
+
+def _pet_txt(pet: Optional[int], grupo: Optional[str]) -> str:
+    if pet is None:
+        return "N/D"
+    return f"{pet} ({grupo})" if grupo else str(pet)
+
+
+def teto_por_campo(linhas_con: List[Dict]) -> Optional[float]:
+    """Maior custo por campo e por troca entre os conectores que saem do
+    mediador: todos os PETs chegam juntos, e o máximo cobre envio e recepção."""
+    vals = [r["run_max_s"] / (r["chamadas_run"] * r["n_campos"]) for r in linhas_con
+            if r["comp"].upper().startswith("MED-TO-") and r.get("n_campos") and r["chamadas_run"]]
+    return max(vals) if vals else None
 
 
 def eh_conector(comp: str) -> bool:
@@ -182,16 +226,22 @@ def soma_run(fases: List[CustoFase]) -> Tuple[float, float]:
     """(tempo, chamadas) somando as fases Run de primeiro nível."""
     t = 0.0
     n = 0.0
-    for f in fases:
-        if f.fase.lower().startswith("runphase") or f.fase.lower() == "run":
-            t += f.total_max_s or f.media_s or 0.0
-            n += f.chamadas
+    for f in fases_run(fases):
+        t += f.total_max_s or f.media_s or 0.0
+        n += f.chamadas
     return t, n
 
 
+def fases_run(fases: List[CustoFase]) -> List[CustoFase]:
+    """Fases Run do ciclo de acoplamento (sem as da inicialização)."""
+    return [f for f in fases if not f.na_inicializacao
+            and (f.fase.lower().startswith("runphase") or f.fase.lower() == "run")]
+
+
 def soma_init(fases: List[CustoFase]) -> float:
+    """Fases de inicialização do NUOPC ('Init N', 'IPDvXXpY')."""
     return sum((f.total_max_s or 0.0) for f in fases
-               if f.fase.lower().startswith(("initializephase", "initialize")))
+               if _eh_fase_init(f.fase) or f.fase.lower().startswith("initialize"))
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +280,99 @@ def regioes_trace(regioes: List[Regiao], prefixo: str) -> List[Dict]:
             e["campos"] = partes[2] if len(partes) > 2 else "?"
         out.append(e)
     return sorted(out, key=lambda x: -x["tempo_s"])
+
+
+# ---------------------------------------------------------------------------
+# Transferência e espera nos conectores
+# ---------------------------------------------------------------------------
+# No modo concorrente, o mediador ocupa todos os PETs, e todo conector envolve
+# todos eles. Um PET que termina o seu componente antes entra no conector
+# seguinte e fica parado até a origem entregar os dados; o perfil do ESMF conta
+# essa parada como tempo do conector. Medido na rodada 3 de 23/12/2026
+# (128 + 20 + 4): MPAS-TO-MED levou 0,006 s no PET 0 (atmosfera) e 83,7 s no
+# PET 148 (gelo, que esperou a atmosfera). O máximo entre PETs mede a espera,
+# não a transferência.
+#
+# A transferência é medida nos PETs do componente de origem, que chegam ao
+# conector com os dados prontos:
+#   - com os arquivos por PET (ESMF_Profile.NNN): o maior tempo entre os PETs
+#     da origem;
+#   - só com o summary: o mínimo, se o PET do mínimo for da origem (piso: o
+#     PET mais rápido da origem);
+#   - conectores que saem do mediador (MED-TO-X): o máximo, porque todos os
+#     PETs são origem e chegam juntos, ao fim do mediador;
+#   - se o PET do máximo é da origem, ninguém esperou por ela: o máximo.
+# Espera = máximo - transferência. A parte da recepção feita nos PETs que
+# esperavam não se separa da espera; por isso o valor da origem é um piso. O
+# teto vem dos conectores MED-TO-X, que fazem envio e recepção sem espera.
+
+def grupos_de_pets(info: Dict[str, str]) -> Dict[str, range]:
+    """PETs de cada componente de C1 no pet_layout 'split' (ATM, OCN, ICE)."""
+    try:
+        a, o, i = (int(info[k]) for k in ("atm_pet_count", "ocn_pet_count", "ice_pet_count"))
+    except (KeyError, ValueError):
+        return {}
+    return {"MPAS": range(0, a), "ATM": range(0, a), "OCN": range(a, a + o),
+            "ICE": range(a + o, a + o + i), "MED": range(0, a + o + i)}
+
+
+def grupo_do_pet(pet: Optional[int], grupos: Dict[str, range]) -> Optional[str]:
+    for nome in ("MPAS", "OCN", "ICE"):
+        if pet is not None and nome in grupos and pet in grupos[nome]:
+            return nome
+    return None
+
+
+def le_perfis_por_pet(c1: Path) -> Dict[int, Dict[str, float]]:
+    """Tempo de Run de cada conector em cada PET (ESMF_Profile.NNN), sem as
+    chamadas da inicialização. Vazio se os arquivos não existem (saída
+    ESMF_RUNTIME_PROFILE_OUTPUT sem TEXT)."""
+    out: Dict[int, Dict[str, float]] = {}
+    for f in sorted(c1.glob("ESMF_Profile.[0-9]*")):
+        try:
+            pet = int(f.suffix.lstrip("."))
+            _c, regs = le_perfil_esmf(f)
+        except ValueError:
+            continue
+        tempos: Dict[str, float] = {}
+        for r in regs:
+            if r.comp and eh_conector(r.comp) and not _na_inicializacao(r) \
+               and r.fase.lower().startswith("runphase"):
+                tempos[r.comp] = tempos.get(r.comp, 0.0) + (_valor(r, "Total") or 0.0)
+        out[pet] = tempos
+    return out
+
+
+def analisa_conector(comp: str, fases: List[CustoFase], grupos: Dict[str, range],
+                     por_pet: Dict[int, Dict[str, float]]) -> Dict:
+    """Separa transferência e espera no tempo de Run de um conector."""
+    runs = fases_run(fases)
+    t_max = sum(f.max_s or 0.0 for f in runs)
+    t_min = sum(f.min_s or 0.0 for f in runs)
+    n = sum(f.chamadas for f in runs)
+    pet_min = runs[0].min_pet if runs else None
+    pet_max = runs[0].max_pet if runs else None
+    origem = comp.upper().split("-TO-")[0]
+    pets_origem = grupos.get(origem)
+    transf: Optional[float] = None
+    if por_pet and pets_origem:
+        vals = [por_pet[p][comp] for p in pets_origem if comp in por_pet.get(p, {})]
+        if vals:
+            transf, fonte = max(vals), "por PET: maior tempo entre os PETs da origem"
+    if transf is None:
+        if origem == "MED":
+            transf, fonte = t_max, "máximo: todos os PETs são origem"
+        elif pets_origem and pet_max in pets_origem:
+            transf, fonte = t_max, "máximo, num PET da origem: ninguém esperou a origem"
+        elif pets_origem and pet_min in pets_origem:
+            transf, fonte = t_min, "mínimo do summary, num PET da origem (piso)"
+        else:
+            fonte = "sem dado: o PET do mínimo não é da origem"
+    return {"run_max_s": t_max, "pet_max": pet_max, "grupo_max": grupo_do_pet(pet_max, grupos),
+            "run_min_s": t_min, "pet_min": pet_min, "grupo_min": grupo_do_pet(pet_min, grupos),
+            "chamadas_run": n, "transferencia_s": transf,
+            "espera_s": (t_max - transf) if transf is not None else None,
+            "fonte_transferencia": fonte}
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +535,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                        [r.valores.get(c, "") for c in _cols[1:]])
     por_comp = custos_por_componente(regioes)
     campos = campos_por_conector(c1 / "logs")
+    grupos = grupos_de_pets(info)
+    por_pet = le_perfis_por_pet(c1)
 
     pets_comp = pets_por_componente(info)
     linhas_comp = []
@@ -404,11 +549,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                "por_troca_s": (t_run / n_run) if n_run else None,
                "por_passo_s": (t_run / steps) if steps else None}
         if eh_conector(comp):
+            reg.update(analisa_conector(comp, fases, grupos, por_pet))
             lista = campos.get(comp.upper(), campos.get(comp, []))
             reg["n_campos"] = len(lista) if lista else None
             reg["campos"] = lista
+            t, n = reg["transferencia_s"], reg["chamadas_run"]
+            reg["por_troca_s"] = (t / n) if (t is not None and n) else None
             reg["por_campo_por_troca_s"] = (
-                reg["por_troca_s"] / len(lista)) if (lista and reg["por_troca_s"]) else None
+                reg["por_troca_s"] / len(lista)) if (lista and reg["por_troca_s"] is not None) else None
             linhas_con.append(reg)
         else:
             reg["pets"] = pets_comp.get(comp.upper())
@@ -440,7 +588,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     # ESMF_Initialize e ESMF_Finalize, no PET mais lento.
     drv = next((r for r in regioes if r.profundidade == 0), None)
     run_atm_c1 = comp_atm["run_s"] if comp_atm else bal.get("atm_total_s")
-    t_conectores = sum(r["run_s"] for r in linhas_con)
+    # Conectores: só a transferência; a espera é desbalanceamento entre
+    # componentes e vai para uma linha própria.
+    t_conectores = sum(r["transferencia_s"] if r["transferencia_s"] is not None else r["run_s"]
+                       for r in linhas_con)
+    t_espera_con = sum(r["espera_s"] or 0.0 for r in linhas_con)
+    teto = teto_por_campo(linhas_con)
 
     decomp = {
         "parede_c0_s": parede_c0 or total_c0,
@@ -451,6 +604,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "custo_cap_atm_s": (run_atm_c1 - integ_c0) if (run_atm_c1 and integ_c0) else None,
         "custo_med_s": comp_med["run_s"] if comp_med else bal.get("med_total_s"),
         "custo_conectores_s": t_conectores,
+        "espera_conectores_s": t_espera_con,
+        "teto_por_campo_por_troca_s": teto,
         "gargalo_c1": None,
         "mais_caro_c1": None,
     }
@@ -498,7 +653,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append(f"| C1: Run da atmosfera (PET mais lento) | {fmt(run_atm_c1)} | perfil do ESMF |")
     L.append(f"| C1 − C0: cap da atmosfera | {fmt(decomp['custo_cap_atm_s'])} | diferença |")
     L.append(f"| C1: mediador (Run) | {fmt(decomp['custo_med_s'])} | perfil do ESMF |")
-    L.append(f"| C1: conectores (soma) | {fmt(t_conectores)} | perfil do ESMF |")
+    L.append(f"| C1: conectores, transferência (soma) | {fmt(t_conectores)} | perfil do ESMF, PETs da origem |")
+    L.append(f"| C1: espera dentro dos conectores (soma) | {fmt(t_espera_con)} | máximo − transferência |")
     L.append(f"| C1: tempo total do esmApp (`{drv.nome if drv else '?'}`) | {fmt(decomp['parede_c1_s'])} | perfil do ESMF |")
     L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | diferença |")
     L.append("")
@@ -520,15 +676,30 @@ def main(argv: Optional[List[str]] = None) -> int:
                  f"{fmt(r['por_troca_s'], 4)} | {fmt(r['por_passo_s'], 4)} | {fmt(r['init_s'])} | "
                  f"{r.get('pets') or 'N/D'} | {fmt(r.get('pet_s'), 0)} |")
     L.append("\n## 3. Conectores em C1\n")
-    L.append("| Conector | Run (s) | Chamadas | Por troca (s) | Campos | Por campo e troca (s, estimado) |")
-    L.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    L.append("| Conector | Chamadas | Máximo (s) | PET do máximo | Mínimo (s) | PET do mínimo | "
+             "Transferência (s) | Espera (s) | Por troca (s) | Campos | Por campo e troca (s) |")
+    L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for r in linhas_con:
-        L.append(f"| {r['comp']} | {fmt(r['run_s'])} | {int(r['chamadas_run'])} | "
-                 f"{fmt(r['por_troca_s'], 5)} | {r['n_campos'] or 'N/D'} | "
+        L.append(f"| {r['comp']} | {int(r['chamadas_run'])} | {fmt(r['run_max_s'], 4)} | "
+                 f"{_pet_txt(r['pet_max'], r['grupo_max'])} | {fmt(r['run_min_s'], 4)} | "
+                 f"{_pet_txt(r['pet_min'], r['grupo_min'])} | {fmt(r['transferencia_s'], 4)} | "
+                 f"{fmt(r['espera_s'], 4)} | {fmt(r['por_troca_s'], 6)} | {r['n_campos'] or 'N/D'} | "
                  f"{fmt(r['por_campo_por_troca_s'], 6)} |")
-    L.append("\nO custo por campo supõe custo igual para todos os campos de um conector "
-             "(SUPOSIÇÃO S6). O conector do NUOPC executa a lista inteira numa só "
-             "operação, e o perfil do ESMF não separa os campos.\n")
+    fontes = sorted({r["fonte_transferencia"] for r in linhas_con})
+    L.append("\nNo modo concorrente, o mediador ocupa todos os PETs, e um PET que termina o "
+             "seu componente antes fica parado dentro do conector seguinte até a origem "
+             "entregar os dados. O máximo entre PETs inclui essa espera. A transferência é "
+             "medida nos PETs do componente de origem, que chegam com os dados prontos; a "
+             "espera é o máximo menos a transferência. Origem da transferência: "
+             + "; ".join(fontes) + ".\n")
+    L.append("A transferência medida na origem é um piso: a recepção nos PETs que esperavam "
+             "não se separa da espera. Teto por campo e por troca, tirado dos conectores que "
+             f"saem do mediador (sem espera): {fmt(teto, 6)} s"
+             + ("" if teto is not None else
+                " (falta o número de campos, do log do PET 0; compare com o custo por troca "
+                "dos conectores MED-TO-X na tabela)")
+             + ". O custo por campo supõe custo igual para todos os campos de um conector "
+             "(SUPOSIÇÃO S6).\n")
     L.append("## 4. Etapas do mediador em C1\n")
     if etapas_med:
         t_med = decomp["custo_med_s"] or 0.0
