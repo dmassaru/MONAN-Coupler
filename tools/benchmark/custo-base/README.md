@@ -35,7 +35,7 @@ Os números de C1 servem depois de referência para o experimento com vegetaçã
 
 | Grandeza | Fonte | Ferramenta |
 | --- | --- | --- |
-| tempo de cada fase de componente e de conector, por PET e resumido | `ESMF_Profile.summary`, com `ESMF_RUNTIME_PROFILE=ON` | `extrai_custo_base.py` |
+| tempo de cada fase de componente e de conector, por PET e resumido | `ESMF_Profile.summary` (resumo) e tabela `Region Timings` no fim de cada `logs/PET*.esmApp.log` (por PET), com `ESMF_RUNTIME_PROFILE=ON` e saída `TEXT SUMMARY` | `extrai_custo_base.py` |
 | tempo de cálculo por componente, tempo parado e gargalo | `logs/PET*.esmApp.log` (pares `intro`/`extro`) | `tools/coupler/analisa_balanceamento_pets.py`, chamado pelo extrator |
 | campos de cada conector | relatório dos conectores no log do PET 0 (`conector MPAS -> MED: N campo(s)`, de `cpl_check.F90`) | `extrai_custo_base.py` |
 | tempo do MPAS por fase em C0 (e em C1) | tabela de timers no fim de `log.atmosphere.0000.out` | `extrai_custo_base.py` |
@@ -51,7 +51,7 @@ A decomposição que o extrator calcula:
 | mediador | Run do MED em C1 | fluxos bulk NCAR, regrid interno, extrapolação |
 | cada conector | transferência: tempo do `<A>-TO-<B>` nos PETs da origem A; espera: máximo entre PETs − transferência | redistribuição e interpolação entre blocos de PETs; a espera é desbalanceamento (seção 5.2) |
 | por troca | custo ÷ número de chamadas | com `dt_coupling = 3600`, 24 trocas por dia |
-| por campo (estimado) | transferência do conector por troca ÷ número de campos | piso; teto pelos conectores MED-TO-X (seção 5.2) e S6 |
+| por campo (estimado) | transferência do conector por troca ÷ número de campos | acréscimo no caminho crítico, com as tabelas por PET (seção 5.2); S6 |
 
 **Exemplo de leitura.** Os 93 s da atmosfera são medidos (128 + 20 + 4, 24/09/2026, `docs/uso-analisa-balanceamento.md`, seção 9.1); os demais números são ilustrativos. Se C0 levar 97 s, a atmosfera em C1 tiver 93 s de Run e o `time integration` de C0 for 84 s, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
 
@@ -109,7 +109,7 @@ Saídas em `bench-custo-base/`:
 
 ## 4. Custo do próprio perfil
 
-O perfil do ESMF mede apenas as fases dos componentes e dos conectores, algumas centenas de regiões por passo, e o acréscimo esperado é pequeno. Para confirmar, compare o tempo de job de C1 com a referência sem perfil de 24/09/2026 (128 + 20 + 4, 158 s de job, `docs/uso-analisa-balanceamento.md`, seção 9.1). Diferença acima de alguns segundos indica que o perfil interfere, e nesse caso use `ESMF_RUNTIME_PROFILE_OUTPUT=SUMMARY` (sem os arquivos por PET).
+O perfil do ESMF mede apenas as fases dos componentes e dos conectores, algumas centenas de regiões por passo, e o acréscimo esperado é pequeno. Para confirmar, compare o tempo de job de C1 com a referência sem perfil de 24/09/2026 (128 + 20 + 4, 158 s de job, `docs/uso-analisa-balanceamento.md`, seção 9.1). Diferença acima de alguns segundos indica que o perfil interfere, e nesse caso use `ESMF_RUNTIME_PROFILE_OUTPUT=SUMMARY` (sem as tabelas por PET nos logs).
 
 ## 5. Custo por etapa e por campo dentro do mediador
 
@@ -149,19 +149,49 @@ As etapas só locais (`zero_med_fluxes`, `ice_fraction_without_sis2`, `apply_nat
 
 No modo concorrente, o mediador ocupa os 152 PETs, e todo conector envolve todos eles. Um PET que termina o seu componente antes entra no conector seguinte e fica parado até a origem entregar os dados, e o perfil do ESMF conta essa parada como tempo do conector. Na rodada 3 de 23/12/2026, o `MPAS-TO-MED` levou 0,006 s no PET 0 (atmosfera, que chega com os dados prontos) e 83,7 s no PET 148 (gelo, que terminou cedo e esperou a atmosfera); o `OCN-TO-MED`, 0,003 s no PET 137 (oceano) e 28,2 s no PET 41 (atmosfera, que esperou o oceano). Com o máximo, quase todo o tempo de Run pareceria acoplamento.
 
-Por isso, desde a versão 0.4, o extrator mede a **transferência** nos PETs do componente de origem:
+Por isso, desde a versão 0.4, o extrator separa **transferência** e **espera**. Com as tabelas por PET (saída `TEXT`), a transferência é o acréscimo que o conector põe no caminho crítico. Cada PET *p* chega ao conector depois de um trabalho anterior *pre(p)* e fica nele *t(p)*; o último a chegar não espera ninguém, e o conector termina quando o último PET sai:
+
+```
+transferência = máx_p [ pre(p) + t(p) ] − máx_p pre(p)
+```
+
+| Conector | PETs considerados | Trabalho anterior *pre(p)* |
+| --- | --- | --- |
+| `X-TO-MED` | os PETs de X | Run de X no PET |
+| `MED-TO-X` | todos os PETs | Run do MED mais os conectores `MED-TO-*` anteriores na sequência |
+
+Os tempos são somas das 24 trocas; o máximo da soma aproxima a soma dos máximos quando o mesmo PET chega por último em todas as trocas. Na rodada 3 (tabelas dos 152 PETs):
+
+| Conector | Campos | Máximo (s) | Máximo na origem (s) | Transferência (s) | Por campo e troca (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `MPAS-TO-MED` | 13 | 83,72 | 0,288 | 0,056 | 0,00018 |
+| `OCN-TO-MED` | 4 | 28,21 | 0,021 | 0,020 | 0,00021 |
+| `ICE-TO-MED` | 6 | 0,008 | 0,008 | 0,008 | 0,00005 |
+| `MED-TO-MPAS` | 7 | 0,055 | 0,055 | 0,004 | 0,00002 |
+| `MED-TO-OCN` | 14 | 0,079 | 0,079 | 0,015 | 0,00005 |
+| `MED-TO-ICE` | 16 | 0,111 | 0,111 | 0,032 | 0,00008 |
+
+O máximo entre os PETs da origem não basta. No `MPAS-TO-MED`, ele inclui o desequilíbrio entre os próprios PETs da atmosfera: o Run do MPAS variou de 89,44 s a 89,72 s, e quem terminou antes esperou os demais dentro do conector (0,288 s no PET 119; 0,054 s no PET 80, o último a chegar). Nos `MED-TO-X`, o grupo que trabalha é o de destino, e o máximo inclui a espera pelo PET 0, cujo Run do MED é 0,05 s mais longo porque grava o diagnóstico `write_import_fields`. A transferência somada dos seis conectores é 0,135 s em 24 trocas, e o maior custo por campo e por troca é 0,00021 s.
+
+Sem as tabelas por PET, só com o summary, vale a regra da versão 0.4:
 
 | Situação | Transferência |
 | --- | --- |
-| há arquivos por PET (`ESMF_Profile.NNN`, saída `TEXT`) | maior tempo entre os PETs da origem |
-| conector que sai do mediador (`MED-TO-X`) | máximo: todos os PETs são origem e chegam juntos |
+| conector que sai do mediador (`MED-TO-X`) | máximo (teto: inclui o atraso do PET mais lento do MED) |
 | o PET do máximo é da origem | máximo: ninguém esperou a origem |
-| só o summary, e o PET do mínimo é da origem | mínimo (o PET mais rápido da origem) |
+| o PET do mínimo é da origem | mínimo (piso: o PET mais rápido da origem) |
 | nenhum dos casos | N/D |
+
+Onde ficam as tabelas por PET: com a saída `TEXT` e `log_kind = 'multi'` (exigido pelo benchmark), o ESMF 8.9.1 grava a tabela de cada PET no próprio log do PET, depois da linha `**** Region Timings ****`, com as colunas Region, Count, Total, Self, Mean, Min e Max; não cria `ESMF_Profile.NNN` (esses arquivos só aparecem com `log_kind` igual a `none` ou `multi_on_error`). O extrator lê primeiro os logs (`C1/logs/PET*.esmApp.log`, para onde o `run_esmApp.jaci` os move, ou `C1/PET*.esmApp.log`) e, se não houver tabela neles, os `ESMF_Profile.NNN`. O relatório diz qual fonte usou. Para conferir na Jaci:
+
+```bash
+ls C1/ESMF_Profile.* | wc -l                                  # 1: só o summary
+grep -l "Region Timings" C1/logs/PET*.esmApp.log | wc -l      # 152: uma tabela por PET
+```
 
 A **espera** é o máximo menos a transferência, com o PET e o grupo que esperaram. A decomposição soma só as transferências na linha dos conectores e põe a espera em linha própria. As chamadas que o NUOPC faz durante a inicialização (`[X-TO-Y] RunPhase1` dentro de `[ESM] Init 1`) ficam fora das trocas.
 
-A transferência medida na origem é um **piso**: a parte da recepção feita nos PETs que esperavam não se separa da espera. O **teto** vem dos conectores `MED-TO-X`, em que todos chegam juntos e o máximo cobre envio e recepção: na rodada 3, o `MED-TO-MPAS` levou no máximo 0,055 s em 24 trocas (0,0023 s por troca). O relatório dá o teto por campo quando o log do PET 0 traz o número de campos dos conectores.
+O custo por campo divide a transferência pelo número de trocas e de campos do conector, lido no log do PET 0 (SUPOSIÇÃO S6: custo igual para todos os campos de um conector).
 
 ## 6. Suposições a conferir
 
@@ -176,6 +206,7 @@ A transferência medida na origem é um **piso**: a parte da recepção feita no
 | S7 | o `time integration` do MPAS em C1 é comparável ao de C0, apesar de o cap chamar o núcleo em blocos de 60 passos | `extrai_custo_base.py` | a tabela de timers do `log.atmosphere.0000.out` de C1 aparece em `custo_base.json` (`timers_mpas_c1`) |
 | S8 | as regiões do `coupler_trace` aparecem no summary aninhadas na fase do componente, com o nome exato passado a `ESMF_TraceRegionEnter` | `extrai_custo_base.py` | procurar `MED:` e `regrid:` no `custo_base_regioes.csv` |
 | S9 | o tempo de cada conector inclui espera (o mediador ocupa todos os PETs, e um PET que termina antes espera dentro do conector de saída) | `extrai_custo_base.py` | **confirmada** na rodada 3 de 23/12/2026: `MPAS-TO-MED` levou 0,006 s no PET 0 (atmosfera) e 83,7 s no PET 148 (gelo). Desde a 0.4, o extrator separa transferência e espera (seção 5.2) |
+| S10 | com `log_kind = 'multi'` e saída `TEXT`, o ESMF 8.9.1 grava a tabela por PET no log do PET (`Region Timings`), e não em `ESMF_Profile.NNN` | `extrai_custo_base.py` | **confirmada** na rodada 3: só o `ESMF_Profile.summary` foi criado, e os 152 `logs/PET*.esmApp.log` têm a tabela |
 
 ## 7. Arquivos
 

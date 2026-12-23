@@ -8,7 +8,10 @@
 #
 # Saídas no diretório C1, além das de sempre:
 #   ESMF_Profile.summary   tempo por região, resumido sobre todos os PETs
-#   ESMF_Profile.NNN       tempo por região em cada PET (com TEXT)
+#   logs/PET*.esmApp.log   tabela "Region Timings" de cada PET, no fim do log
+#                          (com TEXT; o ESMF 8.9.1 grava a tabela no log do
+#                          PET quando log_kind = 'multi', e não em
+#                          ESMF_Profile.NNN)
 #
 # Uso (no diretório C1 criado por prepara-experimentos.sh, nó de login):
 #   bash roda-c1-perfil.sh -n 152 [demais opções do run_esmApp.jaci]
