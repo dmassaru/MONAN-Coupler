@@ -51,7 +51,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 VERSAO = "0.4"
 
@@ -62,8 +62,17 @@ VERSAO = "0.4"
 # fixa com um cabeçalho que começa por "Region" e colunas numéricas à
 # direita; a profundidade da região é dada pela indentação do nome. O
 # leitor abaixo não fixa as colunas: toma os nomes do cabeçalho e conta as
-# colunas numéricas a partir da direita, de modo que serve também para os
-# arquivos por PET (ESMF_Profile.NNN), que têm outras colunas.
+# colunas numéricas a partir da direita, de modo que serve também para as
+# tabelas por PET, que têm outras colunas.
+#
+# Tabelas por PET (ESMF 8.9.1, ESMCI_Trace.C e ESMF_Init.F90): com a saída
+# TEXT e log_kind = 'multi' (exigido pelo benchmark), o ESMF grava a tabela
+# de cada PET no log do PET (logs/PETnnn.esmApp.log), depois da linha
+# "**** Region Timings ****", e não em ESMF_Profile.NNN. Os arquivos
+# ESMF_Profile.NNN só aparecem com log_kind 'none' ou 'multi_on_error'. Cada
+# linha da tabela no log tem o prefixo do log do ESMF:
+#   AAAAMMDD HHMMSS.mmm INFO  PETnnn [carimbo de alta resolução] <mensagem>
+# e a mensagem guarda a indentação do nome da região.
 
 _RE_NUM = re.compile(r"^-?\d+(\.\d+)?([eE][-+]?\d+)?$")
 _RE_REGIAO = re.compile(r"^\[(?P<comp>[^\]]+)\]\s*(?P<fase>.*)$")
@@ -97,13 +106,15 @@ def _colunas_cabecalho(linha: str) -> List[str]:
     return _RE_COLUNA.findall(linha)
 
 
-def le_perfil_esmf(path: Path) -> Tuple[List[str], List[Regiao]]:
-    """Lê um ESMF_Profile.summary (ou ESMF_Profile.NNN)."""
+def _le_tabela(linhas: Iterable[str], origem: str,
+               para_no_fim: bool = False) -> Tuple[List[str], List[Regiao]]:
+    """Lê uma tabela de perfil do ESMF (cabeçalho 'Region' e uma linha por
+    região). Com para_no_fim, termina na primeira linha que não é região."""
     colunas: List[str] = []
     regioes: List[Regiao] = []
     pilha: List[Tuple[int, str]] = []
     indent_base: Optional[int] = None
-    for linha in path.read_text(errors="replace").splitlines():
+    for linha in linhas:
         if not linha.strip():
             continue
         if not colunas:
@@ -113,6 +124,8 @@ def le_perfil_esmf(path: Path) -> Tuple[List[str], List[Regiao]]:
         toks = linha.split()
         n_num = len(colunas) - 1
         if len(toks) <= n_num or not all(_RE_NUM.match(t) for t in toks[-n_num:]):
+            if para_no_fim:
+                break
             continue
         nums = [float(t) for t in toks[-n_num:]]
         nome = " ".join(toks[:-n_num])
@@ -127,8 +140,39 @@ def le_perfil_esmf(path: Path) -> Tuple[List[str], List[Regiao]]:
         pilha.append((prof, nome))
         regioes.append(Regiao(nome, prof, dict(zip(colunas[1:], nums)), pai, caminho))
     if not colunas:
-        raise ValueError(f"{path}: cabeçalho 'Region' não encontrado")
+        raise ValueError(f"{origem}: cabeçalho 'Region' não encontrado")
     return colunas, regioes
+
+
+def le_perfil_esmf(path: Path) -> Tuple[List[str], List[Regiao]]:
+    """Lê um ESMF_Profile.summary (ou ESMF_Profile.NNN)."""
+    return _le_tabela(path.read_text(errors="replace").splitlines(), str(path))
+
+
+_RE_LINHA_LOG = re.compile(
+    r"^\d{8} \d{6}\.\d{3} \S+\s+PET(?P<pet>\d+) (?:\s*\d+\.\d{6} )?(?P<msg>.*)$")
+
+
+def le_perfil_log_pet(path: Path) -> Tuple[int, List[str], List[Regiao]]:
+    """Lê a tabela 'Region Timings' de um log de PET (PETnnn.esmApp.log).
+
+    Devolve o número do PET, as colunas e as regiões. ValueError se o log não
+    tem a tabela (perfil desligado ou saída sem TEXT)."""
+    pet: Optional[int] = None
+    msgs: List[str] = []
+    for linha in path.read_text(errors="replace").splitlines():
+        m = _RE_LINHA_LOG.match(linha)
+        if not m:
+            continue
+        if "Region Timings" in m.group("msg"):
+            pet, msgs = int(m.group("pet")), []   # vale a última tabela
+            continue
+        if pet is not None:
+            msgs.append(m.group("msg"))
+    if pet is None:
+        raise ValueError(f"{path}: sem a tabela 'Region Timings'")
+    colunas, regioes = _le_tabela(msgs, str(path), para_no_fim=True)
+    return pet, colunas, regioes
 
 
 def _valor(r: Regiao, *chaves: str) -> Optional[float]:
@@ -211,10 +255,10 @@ def _pet_txt(pet: Optional[int], grupo: Optional[str]) -> str:
 
 
 def teto_por_campo(linhas_con: List[Dict]) -> Optional[float]:
-    """Maior custo por campo e por troca entre os conectores que saem do
-    mediador: todos os PETs chegam juntos, e o máximo cobre envio e recepção."""
-    vals = [r["run_max_s"] / (r["chamadas_run"] * r["n_campos"]) for r in linhas_con
-            if r["comp"].upper().startswith("MED-TO-") and r.get("n_campos") and r["chamadas_run"]]
+    """Maior custo de transferência por campo e por troca entre os conectores
+    com número de campos conhecido."""
+    vals = [r["transferencia_s"] / (r["chamadas_run"] * r["n_campos"]) for r in linhas_con
+            if r.get("transferencia_s") is not None and r.get("n_campos") and r["chamadas_run"]]
     return max(vals) if vals else None
 
 
@@ -293,18 +337,30 @@ def regioes_trace(regioes: List[Regiao], prefixo: str) -> List[Dict]:
 # PET 148 (gelo, que esperou a atmosfera). O máximo entre PETs mede a espera,
 # não a transferência.
 #
-# A transferência é medida nos PETs do componente de origem, que chegam ao
-# conector com os dados prontos:
-#   - com os arquivos por PET (ESMF_Profile.NNN): o maior tempo entre os PETs
-#     da origem;
-#   - só com o summary: o mínimo, se o PET do mínimo for da origem (piso: o
-#     PET mais rápido da origem);
-#   - conectores que saem do mediador (MED-TO-X): o máximo, porque todos os
-#     PETs são origem e chegam juntos, ao fim do mediador;
-#   - se o PET do máximo é da origem, ninguém esperou por ela: o máximo.
-# Espera = máximo - transferência. A parte da recepção feita nos PETs que
-# esperavam não se separa da espera; por isso o valor da origem é um piso. O
-# teto vem dos conectores MED-TO-X, que fazem envio e recepção sem espera.
+# Com as tabelas por PET (saída TEXT), a transferência é o acréscimo que o
+# conector põe no caminho crítico. Cada PET p entra no conector depois de um
+# trabalho anterior pre(p) e fica nele t(p); o último a entrar não espera
+# ninguém, e o conector termina quando o último PET sai:
+#   transferência = máx_p [pre(p) + t(p)] - máx_p pre(p)
+#   - X-TO-MED: p nos PETs de X, pre(p) = Run de X no PET;
+#   - MED-TO-X: p em todos os PETs, pre(p) = Run do MED mais os conectores
+#     MED-TO-* anteriores na sequência (ORDEM_SAIDA_MED).
+# Os tempos são somas das 24 trocas; o máximo da soma aproxima a soma dos
+# máximos quando o mesmo PET chega por último em todas as trocas.
+# Na rodada 3 de 23/12/2026: MPAS-TO-MED 0,056 s em 24 trocas (o máximo
+# entre os PETs da atmosfera, 0,288 s, inclui o desequilíbrio entre eles);
+# MED-TO-MPAS 0,004 s (o máximo, 0,055 s, inclui a espera pelo PET 0, que
+# grava o diagnóstico write_import_fields).
+#
+# Só com o summary, sem tempo por PET, vale a regra antiga:
+#   - MED-TO-X: o máximo (teto, inclui o atraso do PET mais lento do MED);
+#   - o PET do máximo é da origem: o máximo;
+#   - o PET do mínimo é da origem: o mínimo (piso);
+#   - senão, N/D.
+# Espera = máximo - transferência.
+
+ORDEM_SAIDA_MED = ("MED-TO-MPAS", "MED-TO-ATM", "MED-TO-OCN", "MED-TO-ICE")
+
 
 def grupos_de_pets(info: Dict[str, str]) -> Dict[str, range]:
     """PETs de cada componente de C1 no pet_layout 'split' (ATM, OCN, ICE)."""
@@ -323,24 +379,68 @@ def grupo_do_pet(pet: Optional[int], grupos: Dict[str, range]) -> Optional[str]:
     return None
 
 
-def le_perfis_por_pet(c1: Path) -> Dict[int, Dict[str, float]]:
-    """Tempo de Run de cada conector em cada PET (ESMF_Profile.NNN), sem as
-    chamadas da inicialização. Vazio se os arquivos não existem (saída
-    ESMF_RUNTIME_PROFILE_OUTPUT sem TEXT)."""
+def _tempos_conectores(regs: List[Regiao]) -> Dict[str, float]:
+    """Tempo de Run de cada componente e conector no PET, sem as chamadas da
+    inicialização."""
+    tempos: Dict[str, float] = {}
+    for r in regs:
+        if r.comp and r.comp.upper() != "ESMF" and not _na_inicializacao(r) \
+           and r.fase.lower().startswith("runphase"):
+            tempos[r.comp] = tempos.get(r.comp, 0.0) + (_valor(r, "Total") or 0.0)
+    return tempos
+
+
+def le_perfis_por_pet(c1: Path) -> Tuple[Dict[int, Dict[str, float]], str]:
+    """Tempo de Run de cada componente e conector em cada PET, sem as chamadas
+    da inicialização, e a fonte lida. Procura, nesta ordem, as tabelas
+    'Region Timings' nos logs dos PETs (C1/logs/PET*.esmApp.log,
+    C1/PET*.esmApp.log ou os recortes em C1/perfil_pet/) e os arquivos ESMF_Profile.NNN. Vazio se nenhum
+    existe (saída ESMF_RUNTIME_PROFILE_OUTPUT sem TEXT)."""
     out: Dict[int, Dict[str, float]] = {}
+    logs = (sorted(c1.glob("logs/PET*.esmApp.log")) or sorted(c1.glob("PET*.esmApp.log"))
+            or sorted(c1.glob("perfil_pet/PET*.esmApp.log")))
+    for f in logs:
+        try:
+            pet, _c, regs = le_perfil_log_pet(f)
+        except ValueError:
+            continue
+        out[pet] = _tempos_conectores(regs)
+    if out:
+        return out, f"tabelas 'Region Timings' de {len(out)} log(s) de PET"
     for f in sorted(c1.glob("ESMF_Profile.[0-9]*")):
         try:
             pet = int(f.suffix.lstrip("."))
             _c, regs = le_perfil_esmf(f)
         except ValueError:
             continue
-        tempos: Dict[str, float] = {}
-        for r in regs:
-            if r.comp and eh_conector(r.comp) and not _na_inicializacao(r) \
-               and r.fase.lower().startswith("runphase"):
-                tempos[r.comp] = tempos.get(r.comp, 0.0) + (_valor(r, "Total") or 0.0)
-        out[pet] = tempos
-    return out
+        out[pet] = _tempos_conectores(regs)
+    if out:
+        return out, f"{len(out)} arquivo(s) ESMF_Profile.NNN"
+    return out, "nenhuma (só o ESMF_Profile.summary)"
+
+
+def _caminho_critico(comp: str, pets: range,
+                     por_pet: Dict[int, Dict[str, float]]) -> Optional[Tuple[float, int]]:
+    """Acréscimo do conector no caminho crítico e o PET que chega por último
+    (ver o comentário acima). None se falta algum tempo."""
+    origem = comp.upper().split("-TO-")[0]
+    if origem == "MED":
+        i = ORDEM_SAIDA_MED.index(comp.upper()) if comp.upper() in ORDEM_SAIDA_MED else 0
+        anteriores = ["MED"] + list(ORDEM_SAIDA_MED[:i])
+    else:
+        anteriores = [origem]
+    pre: Dict[int, float] = {}
+    soma: Dict[int, float] = {}
+    for p in pets:
+        d = por_pet.get(p, {})
+        if comp not in d or anteriores[0] not in d:
+            return None
+        pre[p] = sum(d.get(k, 0.0) for k in anteriores)
+        soma[p] = pre[p] + d[comp]
+    if not pre:
+        return None
+    ultimo = max(pre, key=pre.get)
+    return max(soma.values()) - pre[ultimo], ultimo
 
 
 def analisa_conector(comp: str, fases: List[CustoFase], grupos: Dict[str, range],
@@ -355,13 +455,18 @@ def analisa_conector(comp: str, fases: List[CustoFase], grupos: Dict[str, range]
     origem = comp.upper().split("-TO-")[0]
     pets_origem = grupos.get(origem)
     transf: Optional[float] = None
+    max_origem: Optional[float] = None
+    pet_ultimo: Optional[int] = None
     if por_pet and pets_origem:
-        vals = [por_pet[p][comp] for p in pets_origem if comp in por_pet.get(p, {})]
-        if vals:
-            transf, fonte = max(vals), "por PET: maior tempo entre os PETs da origem"
+        cc = _caminho_critico(comp, pets_origem, por_pet)
+        if cc is not None:
+            transf = cc[0]
+            fonte = "por PET: acréscimo no caminho crítico"
+            pet_ultimo = cc[1]
+            max_origem = max(por_pet[p][comp] for p in pets_origem)
     if transf is None:
         if origem == "MED":
-            transf, fonte = t_max, "máximo: todos os PETs são origem"
+            transf, fonte = t_max, "máximo do summary: todos os PETs são origem (teto)"
         elif pets_origem and pet_max in pets_origem:
             transf, fonte = t_max, "máximo, num PET da origem: ninguém esperou a origem"
         elif pets_origem and pet_min in pets_origem:
@@ -370,7 +475,8 @@ def analisa_conector(comp: str, fases: List[CustoFase], grupos: Dict[str, range]
             fonte = "sem dado: o PET do mínimo não é da origem"
     return {"run_max_s": t_max, "pet_max": pet_max, "grupo_max": grupo_do_pet(pet_max, grupos),
             "run_min_s": t_min, "pet_min": pet_min, "grupo_min": grupo_do_pet(pet_min, grupos),
-            "chamadas_run": n, "transferencia_s": transf,
+            "chamadas_run": n, "transferencia_s": transf, "max_origem_s": max_origem,
+            "pet_ultimo_a_chegar": pet_ultimo,
             "espera_s": (t_max - transf) if transf is not None else None,
             "fonte_transferencia": fonte}
 
@@ -534,9 +640,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             w.writerow([r.nome, r.profundidade, r.pai or ""] +
                        [r.valores.get(c, "") for c in _cols[1:]])
     por_comp = custos_por_componente(regioes)
-    campos = campos_por_conector(c1 / "logs")
+    campos = campos_por_conector(c1 / "logs") or campos_por_conector(c1 / "perfil_pet")
     grupos = grupos_de_pets(info)
-    por_pet = le_perfis_por_pet(c1)
+    por_pet, fonte_por_pet = le_perfis_por_pet(c1)
 
     pets_comp = pets_por_componente(info)
     linhas_comp = []
@@ -633,6 +739,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "timers_mpas_c0": {k: v[0] for k, v in timers_c0.items()},
         "timers_mpas_c1": {k: v[0] for k, v in timers_c1.items()},
         "perfil": str(perfil),
+        "tabelas_por_pet": fonte_por_pet,
     }
     (saida / "custo_base.json").write_text(json.dumps(resultado, indent=2, ensure_ascii=False))
 
@@ -653,7 +760,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append(f"| C1: Run da atmosfera (PET mais lento) | {fmt(run_atm_c1)} | perfil do ESMF |")
     L.append(f"| C1 − C0: cap da atmosfera | {fmt(decomp['custo_cap_atm_s'])} | diferença |")
     L.append(f"| C1: mediador (Run) | {fmt(decomp['custo_med_s'])} | perfil do ESMF |")
-    L.append(f"| C1: conectores, transferência (soma) | {fmt(t_conectores)} | perfil do ESMF, PETs da origem |")
+    L.append(f"| C1: conectores, transferência (soma) | {fmt(t_conectores)} | perfil do ESMF, sem a espera |")
     L.append(f"| C1: espera dentro dos conectores (soma) | {fmt(t_espera_con)} | máximo − transferência |")
     L.append(f"| C1: tempo total do esmApp (`{drv.nome if drv else '?'}`) | {fmt(decomp['parede_c1_s'])} | perfil do ESMF |")
     L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | diferença |")
@@ -677,29 +784,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                  f"{r.get('pets') or 'N/D'} | {fmt(r.get('pet_s'), 0)} |")
     L.append("\n## 3. Conectores em C1\n")
     L.append("| Conector | Chamadas | Máximo (s) | PET do máximo | Mínimo (s) | PET do mínimo | "
-             "Transferência (s) | Espera (s) | Por troca (s) | Campos | Por campo e troca (s) |")
-    L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+             "Máximo na origem (s) | Transferência (s) | Espera (s) | Por troca (s) | Campos | "
+             "Por campo e troca (s) |")
+    L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for r in linhas_con:
         L.append(f"| {r['comp']} | {int(r['chamadas_run'])} | {fmt(r['run_max_s'], 4)} | "
                  f"{_pet_txt(r['pet_max'], r['grupo_max'])} | {fmt(r['run_min_s'], 4)} | "
-                 f"{_pet_txt(r['pet_min'], r['grupo_min'])} | {fmt(r['transferencia_s'], 4)} | "
+                 f"{_pet_txt(r['pet_min'], r['grupo_min'])} | {fmt(r.get('max_origem_s'), 4)} | "
+                 f"{fmt(r['transferencia_s'], 4)} | "
                  f"{fmt(r['espera_s'], 4)} | {fmt(r['por_troca_s'], 6)} | {r['n_campos'] or 'N/D'} | "
                  f"{fmt(r['por_campo_por_troca_s'], 6)} |")
     fontes = sorted({r["fonte_transferencia"] for r in linhas_con})
     L.append("\nNo modo concorrente, o mediador ocupa todos os PETs, e um PET que termina o "
-             "seu componente antes fica parado dentro do conector seguinte até a origem "
-             "entregar os dados. O máximo entre PETs inclui essa espera. A transferência é "
-             "medida nos PETs do componente de origem, que chegam com os dados prontos; a "
-             "espera é o máximo menos a transferência. Origem da transferência: "
+             "seu componente antes fica parado dentro do conector seguinte até os dados "
+             "chegarem. O máximo entre PETs inclui essa espera. Com as tabelas por PET, a "
+             "transferência é o acréscimo do conector no caminho crítico: o maior tempo de "
+             "saída (trabalho anterior mais conector) menos a chegada do último PET; o "
+             "máximo na origem inclui também o desequilíbrio entre os PETs da origem. A "
+             "espera é o máximo menos a transferência. Tabelas por PET lidas: "
+             + fonte_por_pet + ". Origem da transferência: "
              + "; ".join(fontes) + ".\n")
-    L.append("A transferência medida na origem é um piso: a recepção nos PETs que esperavam "
-             "não se separa da espera. Teto por campo e por troca, tirado dos conectores que "
-             f"saem do mediador (sem espera): {fmt(teto, 6)} s"
+    L.append("Maior custo de transferência por campo e por troca: "
+             f"{fmt(teto, 6)} s"
              + ("" if teto is not None else
-                " (falta o número de campos, do log do PET 0; compare com o custo por troca "
-                "dos conectores MED-TO-X na tabela)")
+                " (falta o número de campos, do log do PET 0)")
              + ". O custo por campo supõe custo igual para todos os campos de um conector "
-             "(SUPOSIÇÃO S6).\n")
+             "(SUPOSIÇÃO S6). Sem as tabelas por PET, a transferência dos conectores "
+             "X-TO-MED é um piso e a dos MED-TO-X é um teto.\n")
     L.append("## 4. Etapas do mediador em C1\n")
     if etapas_med:
         t_med = decomp["custo_med_s"] or 0.0
