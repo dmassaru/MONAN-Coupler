@@ -27,6 +27,12 @@ Decomposição do custo (ver README.md, seção 4):
   custo de cada conector     = Run(<A>-TO-<B>)   (perfil do ESMF)
   custo por troca            = custo / chamadas
   custo por campo (estimado) = custo do conector / campos do conector
+  custo computacional        = Run x PETs do componente (PET.s)
+
+O componente mais lento em tempo de parede (o que faz os outros esperarem)
+não é necessariamente o mais caro em PET.s: com 128 + 20 + 4, a atmosfera
+custa cerca de cinco vezes o oceano em PET.s, mas o oceano, com 20 PETs,
+termina o passo depois dela (docs/uso-analisa-balanceamento.md, seção 9.1).
 
 Uso:
   python3 extrai_custo_base.py --bench DIR_BENCH
@@ -46,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-VERSAO = "0.2"
+VERSAO = "0.3"
 
 # ---------------------------------------------------------------------------
 # Perfil do ESMF
@@ -330,6 +336,23 @@ def le_info(bench: Optional[Path]) -> Dict[str, str]:
     return out
 
 
+# Chave do benchmark.info com os PETs de cada componente de C1. O mediador
+# roda em todos os PETs.
+PETS_CHAVE = {"MPAS": "atm_pet_count", "ATM": "atm_pet_count", "OCN": "ocn_pet_count",
+              "ICE": "ice_pet_count", "MED": "npes_c1"}
+
+
+def pets_por_componente(info: Dict[str, str]) -> Dict[str, int]:
+    """PETs de cada componente de C1, lidos do benchmark.info."""
+    pets = {}
+    for comp, chave in PETS_CHAVE.items():
+        try:
+            pets[comp] = int(info[chave])
+        except (KeyError, ValueError):
+            pass
+    return pets
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--bench", type=Path, help="diretório com C0/ e C1/")
@@ -370,6 +393,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     por_comp = custos_por_componente(regioes)
     campos = campos_por_conector(c1 / "logs")
 
+    pets_comp = pets_por_componente(info)
     linhas_comp = []
     linhas_con = []
     for comp, fases in sorted(por_comp.items()):
@@ -387,6 +411,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 reg["por_troca_s"] / len(lista)) if (lista and reg["por_troca_s"]) else None
             linhas_con.append(reg)
         else:
+            reg["pets"] = pets_comp.get(comp.upper())
+            reg["pet_s"] = (t_run * reg["pets"]) if reg["pets"] else None
             linhas_comp.append(reg)
 
     etapas_med = regioes_trace(regioes, "MED:")
@@ -426,6 +452,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "custo_med_s": comp_med["run_s"] if comp_med else bal.get("med_total_s"),
         "custo_conectores_s": t_conectores,
         "gargalo_c1": None,
+        "mais_caro_c1": None,
     }
     if decomp["parede_c0_s"] and decomp["parede_c1_s"]:
         decomp["sobrecusto_acoplamento_s"] = decomp["parede_c1_s"] - decomp["parede_c0_s"]
@@ -433,6 +460,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if any(tot.values()):
         decomp["gargalo_c1"] = max((v or 0, k) for k, v in tot.items())[1]
         decomp["atm_parada_frac"] = bal.get("atm_idle_frac")
+    custos = [(r["pet_s"], r["comp"]) for r in linhas_comp
+              if r.get("pet_s") and r["comp"].upper() in PETS_CHAVE and r["comp"].upper() != "MED"]
+    if custos:
+        decomp["mais_caro_c1"] = max(custos)[1]
 
     resultado = {
         "versao_extrator": VERSAO,
@@ -472,15 +503,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | diferença |")
     L.append("")
     if decomp.get("gargalo_c1"):
-        L.append(f"Gargalo em C1 (analisa_balanceamento_pets.py): **{decomp['gargalo_c1'].upper()}**; "
-                 f"fração do tempo em que a atmosfera fica parada: "
-                 f"{fmt((decomp.get('atm_parada_frac') or 0) * 100, 1)} %.\n")
+        L.append(f"Componente mais lento em tempo de parede em C1 (o que faz os outros "
+                 f"esperarem, segundo o analisa_balanceamento_pets.py): "
+                 f"**{decomp['gargalo_c1'].upper()}**; fração do tempo em que a atmosfera "
+                 f"fica parada: {fmt((decomp.get('atm_parada_frac') or 0) * 100, 1)} %.\n")
+    if decomp.get("mais_caro_c1"):
+        L.append(f"Componente mais caro em custo computacional (Run × PETs, seção 2): "
+                 f"**{decomp['mais_caro_c1'].upper()}**. O mais lento e o mais caro podem "
+                 f"diferir: o tempo de parede depende de quantos PETs cada componente "
+                 f"recebeu.\n")
     L.append("## 2. Componentes em C1\n")
-    L.append("| Componente | Run (s) | Chamadas | Por troca (s) | Por passo (s) | Init (s) |")
-    L.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    L.append("| Componente | Run (s) | Chamadas | Por troca (s) | Por passo (s) | Init (s) | PETs | Run × PETs (PET·s) |")
+    L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for r in linhas_comp:
         L.append(f"| {r['comp']} | {fmt(r['run_s'])} | {int(r['chamadas_run'])} | "
-                 f"{fmt(r['por_troca_s'], 4)} | {fmt(r['por_passo_s'], 4)} | {fmt(r['init_s'])} |")
+                 f"{fmt(r['por_troca_s'], 4)} | {fmt(r['por_passo_s'], 4)} | {fmt(r['init_s'])} | "
+                 f"{r.get('pets') or 'N/D'} | {fmt(r.get('pet_s'), 0)} |")
     L.append("\n## 3. Conectores em C1\n")
     L.append("| Conector | Run (s) | Chamadas | Por troca (s) | Campos | Por campo e troca (s, estimado) |")
     L.append("| --- | ---: | ---: | ---: | ---: | ---: |")
