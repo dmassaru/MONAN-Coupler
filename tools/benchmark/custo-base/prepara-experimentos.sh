@@ -150,14 +150,25 @@ compgen -G "${C0}/x1.*.graph.info.part.${NPES_C0}" > /dev/null \
 # SUPOSIÇÃO S1: no acoplado a janela vem do nuopc.input; no autônomo vem do
 # namelist. Reescrevemos config_start_time e config_run_duration NA CÓPIA,
 # para que C0 integre exatamente o mesmo período que C1.
+#
+# O passo de tempo NÃO é reescrito. No acoplado, o relógio do MPAS avança com
+# o config_dt do namelist.atmosphere (mpas_atm_core.F); o dt_atm do
+# nuopc.input só é guardado pelo cap (atm_state%dt_seconds) e não muda o
+# passo. C0 tem de usar o mesmo config_dt que C1, que é o da base.
+CONFIG_DT="$(sed -n -E "s/^\s*config_dt\s*=\s*([0-9.eEdD+-]+).*/\1/p" \
+             "${C0}/namelist.atmosphere" | head -1)"
+[[ -n "${CONFIG_DT}" ]] || morre "config_dt ausente no namelist.atmosphere da base"
+if awk -v a="${CONFIG_DT}" -v b="${DT_ATM}" 'BEGIN { exit !(a + 0 != b + 0) }'; then
+  info "AVISO: config_dt=${CONFIG_DT} s no namelist.atmosphere, dt_atm=${DT_ATM} s no nuopc.input."
+  info "       O acoplado usa o config_dt; C0 fica com ${CONFIG_DT} s, como C1."
+fi
 sed -i -E \
   -e "s|^(\s*config_start_time\s*=\s*).*|\1'${START}_00:00:00'|" \
   -e "s|^(\s*config_run_duration\s*=\s*).*|\1'${DURACAO_MPAS}'|" \
-  -e "s|^(\s*config_dt\s*=\s*).*|\1${DT_ATM}.0|" \
   "${C0}/namelist.atmosphere"
 grep -qE "^\s*config_run_duration" "${C0}/namelist.atmosphere" \
   || morre "config_run_duration ausente no namelist.atmosphere da base; acrescente-o"
-ok "namelist de C0: início ${START}_00:00:00, duração ${DURACAO_MPAS}, dt ${DT_ATM} s"
+ok "namelist de C0: início ${START}_00:00:00, duração ${DURACAO_MPAS}, config_dt ${CONFIG_DT} s (o da base)"
 
 if [[ -n "${EXE_C0}" ]]; then
   [[ -x "${EXE_C0}" ]] || morre "--exe-c0 ${EXE_C0} não é executável"
@@ -184,6 +195,7 @@ start_date=${START}
 stop_date=${STOP}
 dt_coupling=${DT_CPL}
 dt_atm=${DT_ATM}
+config_dt=${CONFIG_DT}
 passos_acoplamento=$(( dur / DT_CPL ))
 EOF
 

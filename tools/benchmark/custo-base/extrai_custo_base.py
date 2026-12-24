@@ -12,7 +12,7 @@ Lê os resultados dos dois experimentos montados por prepara-experimentos.sh:
       cada fase de componente e de conector, resumido sobre os PETs), os
       logs por PET (lidos pelo analisa_balanceamento_pets.py), o relatório
       dos conectores no log do PET 0 (lista de campos de cada conector) e a
-      tabela de timers do MPAS (log.atmosphere.0000.d0001.out).
+      tabela de timers do MPAS (log.atmosphere.0000*.out).
 
 e escreve no diretório do benchmark:
 
@@ -542,28 +542,81 @@ def le_timers_mpas(path: Path) -> Dict[str, Tuple[float, int]]:
     return out
 
 
-# Nome do log do MPAS: o mpas_log acrescenta ".dNNNN" quando o domainID é
-# maior que zero. Em C0 (atmosphere_model autônomo) o domínio é o 0 e o log
-# é log.atmosphere.0000.out; no acoplado, o cap cria o domínio 1, e o
-# run_esmApp.jaci usa log.atmosphere.0000.d0001.out (LOG_ATM).
-LOGS_MPAS_C0 = ("log.atmosphere.0000.out",)
-LOGS_MPAS_C1 = ("log.atmosphere.0000.d0001.out", "log.atmosphere.0000.out")
+# Nome do log do MPAS do PET 0. O mpas_log escreve log.atmosphere.0000.out
+# quando o domainID é 0 (C0, atmosphere_model autônomo) e acrescenta
+# ".dNNNN" (formato i4.4) quando é maior que 0. No acoplado, o nome visto na
+# V1 de 24/12/2026 foi "log.atmosphere.0000.d****.out", com asteriscos
+# literais (estouro do i4.4): o domainID não é atribuído pelo cap, e o nome
+# pode variar entre rodadas. Por isso o log é procurado por padrão de nome,
+# com os nomes lidos do diretório (os asteriscos nunca são interpretados).
+PREFIXO_LOG_MPAS = "log.atmosphere.0000"
 
 
-def acha_log_mpas(d: Path, nomes: Tuple[str, ...]) -> Optional[Path]:
-    """Primeiro log do MPAS que existe em d, na ordem de nomes."""
-    for nome in nomes:
-        if (d / nome).is_file():
-            return d / nome
-    return None
+def candidatos_log_mpas(d: Path) -> List[Path]:
+    """Arquivos log.atmosphere.0000*.out de d: primeiro o nome sem sufixo de
+    domínio, depois os demais por data de modificação (o mais novo antes)."""
+    if not d.is_dir():
+        return []
+    achados = [f for f in d.iterdir()
+               if f.is_file() and f.name.startswith(PREFIXO_LOG_MPAS) and f.name.endswith(".out")]
+    exato = [f for f in achados if f.name == PREFIXO_LOG_MPAS + ".out"]
+    outros = sorted((f for f in achados if f not in exato),
+                    key=lambda f: f.stat().st_mtime, reverse=True)
+    return exato + outros
 
 
-def situacao_timers(log: Optional[Path], timers: Dict, nomes: Tuple[str, ...]) -> str:
+# Linhas que o mpas_atm_core.F (MONAN-Model 01962f0) escreve a cada passo,
+# também no acoplado, que termina sem a tabela de timers:
+#   " Begin timestep 2026-03-29_00:10:00"
+#   " Timing for integration step: 0.3967 s"   (mesmo intervalo do timer
+#        "time integration": mpas_dmpar_get_time em volta de atm_do_timestep)
+#   "Timing for diagnostic computation: ... s"  e
+#   "Timing for stream output: ... s"           (só nos passos com saída)
+_RE_PASSO_MPAS = {
+    "integracao_s": re.compile(r"Timing for integration step:\s*([\d.eE+-]+)\s*s"),
+    "diagnostico_s": re.compile(r"Timing for diagnostic computation:\s*([\d.eE+-]+)\s*s"),
+    "saida_s": re.compile(r"Timing for stream output:\s*([\d.eE+-]+)\s*s"),
+}
+
+
+def le_passos_mpas(path: Path) -> Dict[str, float]:
+    """Soma, no log do MPAS do PET 0, os tempos impressos a cada passo, e
+    conta os passos. Vazio se o log não tem 'Begin timestep'."""
+    out: Dict[str, float] = {"passos": 0, "integracao_s": 0.0,
+                             "diagnostico_s": 0.0, "saida_s": 0.0}
+    for linha in path.read_text(errors="replace").splitlines():
+        if "Begin timestep" in linha:
+            out["passos"] += 1
+            continue
+        for chave, rx in _RE_PASSO_MPAS.items():
+            m = rx.search(linha)
+            if m:
+                out[chave] += float(m.group(1))
+                break
+    return out if out["passos"] else {}
+
+
+def acha_log_mpas(d: Path) -> Tuple[Optional[Path], Dict[str, Tuple[float, int]],
+                                     Dict[str, float], int]:
+    """Log do MPAS: o primeiro candidato (ver candidatos_log_mpas) com a
+    tabela de timers; senão, o primeiro com passos; senão, o primeiro.
+    Devolve o log, os timers, a soma por passo e o número de candidatos."""
+    cand = candidatos_log_mpas(d)
+    lidos = [(f, le_timers_mpas(f), le_passos_mpas(f)) for f in cand]
+    for crit in (lambda t, p: bool(t), lambda t, p: bool(p), lambda t, p: True):
+        for f, t, pa in lidos:
+            if crit(t, pa):
+                return f, t, pa, len(cand)
+    return None, {}, {}, 0
+
+
+def situacao_timers(log: Optional[Path], timers: Dict, passos: Dict, n_cand: int) -> str:
     if log is None:
-        return "log do MPAS não encontrado (" + " ou ".join(nomes) + ")"
-    if not timers:
-        return f"`{log.name}` existe, mas não tem a tabela de timers"
-    return f"lidos de `{log.name}`"
+        return f"log do MPAS não encontrado ({PREFIXO_LOG_MPAS}*.out)"
+    extra = f" (entre {n_cand} arquivos {PREFIXO_LOG_MPAS}*.out)" if n_cand > 1 else ""
+    tab = "com a tabela de timers" if timers else "sem a tabela de timers"
+    pas = (f"{int(passos['passos'])} passos" if passos else "sem linhas 'Begin timestep'")
+    return f"`{log.name}`, {tab}, {pas}{extra}"
 
 
 def le_parede(path: Path, padrao: str) -> Optional[float]:
@@ -704,17 +757,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         if script.is_file():
             bal = roda_balanceamento(c1, script, steps)
 
-    log_c1 = acha_log_mpas(c1, LOGS_MPAS_C1)
-    timers_c1 = le_timers_mpas(log_c1) if log_c1 else {}
-    sit_timers_c1 = situacao_timers(log_c1, timers_c1, LOGS_MPAS_C1)
+    log_c1, timers_c1, passos_c1, n_c1 = acha_log_mpas(c1)
+    sit_timers_c1 = situacao_timers(log_c1, timers_c1, passos_c1, n_c1)
 
     # ---- C0
-    log_c0 = acha_log_mpas(c0, LOGS_MPAS_C0) if c0 else None
-    timers_c0 = le_timers_mpas(log_c0) if log_c0 else {}
-    sit_timers_c0 = (situacao_timers(log_c0, timers_c0, LOGS_MPAS_C0) if c0
-                     else "sem C0")
+    log_c0, timers_c0, passos_c0, n_c0 = acha_log_mpas(c0) if c0 else (None, {}, {}, 0)
+    sit_timers_c0 = situacao_timers(log_c0, timers_c0, passos_c0, n_c0) if c0 else "sem C0"
     parede_c0 = le_parede(c0 / "logs" / "c0_run.log", r"parede_mpiexec_s=([\d.]+)") if c0 else None
-    integ_c0 = timers_c0.get("time integration", (None, 0))[0]
+    # Integração no tempo: a soma das linhas por passo, que existe nos dois
+    # experimentos (o acoplado não imprime a tabela de timers); na falta
+    # dela, o timer "time integration" da tabela.
+    integ_c0 = (passos_c0.get("integracao_s")
+                or timers_c0.get("time integration", (None, 0))[0])
+    integ_c1 = (passos_c1.get("integracao_s")
+                or timers_c1.get("time integration", (None, 0))[0])
     total_c0 = timers_c0.get("total time", (None, 0))[0]
 
     # ---- C1: tempos de referência
@@ -736,6 +792,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         "parede_c1_s": _valor(drv, "Max", "Total") if drv else None,
         "sobrecusto_acoplamento_s": None,
         "integracao_mpas_c0_s": integ_c0,
+        "integracao_mpas_c1_s": integ_c1,
+        "passos_mpas_c0": passos_c0.get("passos"),
+        "passos_mpas_c1": passos_c1.get("passos"),
         "run_mpas_c1_s": run_atm_c1,
         "custo_cap_atm_s": (run_atm_c1 - integ_c0) if (run_atm_c1 and integ_c0) else None,
         "custo_med_s": comp_med["run_s"] if comp_med else bal.get("med_total_s"),
@@ -769,6 +828,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "timers_mpas_c0": {k: v[0] for k, v in timers_c0.items()},
         "timers_mpas_c1": {k: v[0] for k, v in timers_c1.items()},
         "situacao_timers_mpas": {"c0": sit_timers_c0, "c1": sit_timers_c1},
+        "passos_mpas": {"c0": passos_c0, "c1": passos_c1},
         "perfil": str(perfil),
         "tabelas_por_pet": fonte_por_pet,
     }
@@ -787,7 +847,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append("| Grandeza | Tempo (s) | Origem |")
     L.append("| --- | ---: | --- |")
     L.append(f"| C0: tempo total do MPAS | {fmt(decomp['parede_c0_s'])} | timers do MPAS / mpiexec |")
-    L.append(f"| C0: integração no tempo | {fmt(integ_c0)} | timer `time integration` |")
+    L.append(f"| C0: integração no tempo | {fmt(integ_c0)} | soma de `Timing for integration step` no PET 0 (ou timer `time integration`) |")
+    L.append(f"| C1: integração no tempo | {fmt(integ_c1)} | idem; deve ficar próxima de C0 (S7) |")
     L.append(f"| C1: Run da atmosfera (PET mais lento) | {fmt(run_atm_c1)} | perfil do ESMF |")
     L.append(f"| C1 − C0: cap da atmosfera | {fmt(decomp['custo_cap_atm_s'])} | diferença |")
     L.append(f"| C1: mediador (Run) | {fmt(decomp['custo_med_s'])} | perfil do ESMF |")
@@ -806,7 +867,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                  f"**{decomp['mais_caro_c1'].upper()}**. O mais lento e o mais caro podem "
                  f"diferir: o tempo de parede depende de quantos PETs cada componente "
                  f"recebeu.\n")
-    L.append(f"Timers do MPAS: C0, {sit_timers_c0}; C1, {sit_timers_c1}.\n")
+    L.append(f"Log do MPAS: C0, {sit_timers_c0}; C1, {sit_timers_c1}. Os dois "
+             "experimentos devem ter o mesmo número de passos (S1).\n")
     L.append("## 2. Componentes em C1\n")
     L.append("| Componente | Run (s) | Chamadas | Por troca (s) | Por passo (s) | Init (s) | PETs | Run × PETs (PET·s) |")
     L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
