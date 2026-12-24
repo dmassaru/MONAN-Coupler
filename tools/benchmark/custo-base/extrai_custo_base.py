@@ -12,7 +12,7 @@ Lê os resultados dos dois experimentos montados por prepara-experimentos.sh:
       cada fase de componente e de conector, resumido sobre os PETs), os
       logs por PET (lidos pelo analisa_balanceamento_pets.py), o relatório
       dos conectores no log do PET 0 (lista de campos de cada conector) e a
-      tabela de timers do MPAS (log.atmosphere.0000.d0001.out).
+      tabela de timers do MPAS (log.atmosphere.0000*.out).
 
 e escreve no diretório do benchmark:
 
@@ -542,28 +542,48 @@ def le_timers_mpas(path: Path) -> Dict[str, Tuple[float, int]]:
     return out
 
 
-# Nome do log do MPAS: o mpas_log acrescenta ".dNNNN" quando o domainID é
-# maior que zero. Em C0 (atmosphere_model autônomo) o domínio é o 0 e o log
-# é log.atmosphere.0000.out; no acoplado, o cap cria o domínio 1, e o
-# run_esmApp.jaci usa log.atmosphere.0000.d0001.out (LOG_ATM).
-LOGS_MPAS_C0 = ("log.atmosphere.0000.out",)
-LOGS_MPAS_C1 = ("log.atmosphere.0000.d0001.out", "log.atmosphere.0000.out")
+# Nome do log do MPAS do PET 0. O mpas_log escreve log.atmosphere.0000.out
+# quando o domainID é 0 (C0, atmosphere_model autônomo) e acrescenta
+# ".dNNNN" (formato i4.4) quando é maior que 0. No acoplado, o nome visto na
+# V1 de 24/12/2026 foi "log.atmosphere.0000.d****.out", com asteriscos
+# literais (estouro do i4.4): o domainID não é atribuído pelo cap, e o nome
+# pode variar entre rodadas. Por isso o log é procurado por padrão de nome,
+# com os nomes lidos do diretório (os asteriscos nunca são interpretados).
+PREFIXO_LOG_MPAS = "log.atmosphere.0000"
 
 
-def acha_log_mpas(d: Path, nomes: Tuple[str, ...]) -> Optional[Path]:
-    """Primeiro log do MPAS que existe em d, na ordem de nomes."""
-    for nome in nomes:
-        if (d / nome).is_file():
-            return d / nome
-    return None
+def candidatos_log_mpas(d: Path) -> List[Path]:
+    """Arquivos log.atmosphere.0000*.out de d: primeiro o nome sem sufixo de
+    domínio, depois os demais por data de modificação (o mais novo antes)."""
+    if not d.is_dir():
+        return []
+    achados = [f for f in d.iterdir()
+               if f.is_file() and f.name.startswith(PREFIXO_LOG_MPAS) and f.name.endswith(".out")]
+    exato = [f for f in achados if f.name == PREFIXO_LOG_MPAS + ".out"]
+    outros = sorted((f for f in achados if f not in exato),
+                    key=lambda f: f.stat().st_mtime, reverse=True)
+    return exato + outros
 
 
-def situacao_timers(log: Optional[Path], timers: Dict, nomes: Tuple[str, ...]) -> str:
+def acha_log_mpas(d: Path) -> Tuple[Optional[Path], Dict[str, Tuple[float, int]], int]:
+    """Log do MPAS com a tabela de timers: o primeiro candidato que a tem
+    (ver candidatos_log_mpas); sem tabela em nenhum, o primeiro candidato.
+    Devolve o log, os timers e o número de candidatos."""
+    cand = candidatos_log_mpas(d)
+    for f in cand:
+        t = le_timers_mpas(f)
+        if t:
+            return f, t, len(cand)
+    return (cand[0] if cand else None), {}, len(cand)
+
+
+def situacao_timers(log: Optional[Path], timers: Dict, n_cand: int) -> str:
     if log is None:
-        return "log do MPAS não encontrado (" + " ou ".join(nomes) + ")"
+        return f"log do MPAS não encontrado ({PREFIXO_LOG_MPAS}*.out)"
+    extra = f" (entre {n_cand} arquivos {PREFIXO_LOG_MPAS}*.out)" if n_cand > 1 else ""
     if not timers:
-        return f"`{log.name}` existe, mas não tem a tabela de timers"
-    return f"lidos de `{log.name}`"
+        return f"`{log.name}` existe, mas não tem a tabela de timers{extra}"
+    return f"lidos de `{log.name}`{extra}"
 
 
 def le_parede(path: Path, padrao: str) -> Optional[float]:
@@ -704,15 +724,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if script.is_file():
             bal = roda_balanceamento(c1, script, steps)
 
-    log_c1 = acha_log_mpas(c1, LOGS_MPAS_C1)
-    timers_c1 = le_timers_mpas(log_c1) if log_c1 else {}
-    sit_timers_c1 = situacao_timers(log_c1, timers_c1, LOGS_MPAS_C1)
+    log_c1, timers_c1, n_c1 = acha_log_mpas(c1)
+    sit_timers_c1 = situacao_timers(log_c1, timers_c1, n_c1)
 
     # ---- C0
-    log_c0 = acha_log_mpas(c0, LOGS_MPAS_C0) if c0 else None
-    timers_c0 = le_timers_mpas(log_c0) if log_c0 else {}
-    sit_timers_c0 = (situacao_timers(log_c0, timers_c0, LOGS_MPAS_C0) if c0
-                     else "sem C0")
+    log_c0, timers_c0, n_c0 = acha_log_mpas(c0) if c0 else (None, {}, 0)
+    sit_timers_c0 = situacao_timers(log_c0, timers_c0, n_c0) if c0 else "sem C0"
     parede_c0 = le_parede(c0 / "logs" / "c0_run.log", r"parede_mpiexec_s=([\d.]+)") if c0 else None
     integ_c0 = timers_c0.get("time integration", (None, 0))[0]
     total_c0 = timers_c0.get("total time", (None, 0))[0]
