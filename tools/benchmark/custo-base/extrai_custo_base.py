@@ -22,8 +22,11 @@ e escreve no diretório do benchmark:
 
 Decomposição do custo (ver README.md, seção 4):
 
-  sobrecusto do acoplamento  = parede(C1) - parede(C0)
-  custo do cap da atmosfera  = Run(MPAS em C1) - integração(C0)
+  sobrecusto do acoplamento  = [ESMF](C1) - total time(C0)
+                               (os dois sem o lançamento do mpiexec)
+  trabalho do MPAS           = integração + diagnóstico + saída, somas das
+                               linhas impressas a cada passo no log do MPAS
+  custo do cap da atmosfera  = Run(MPAS em C1) - trabalho do MPAS(C1)
   custo do mediador          = Run(MED)          (perfil do ESMF)
   custo de cada conector     = transferência, medida nos PETs da origem
                                (a espera embutida no conector sai à parte)
@@ -54,7 +57,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-VERSAO = "0.4"
+VERSAO = "0.5"
 
 # ---------------------------------------------------------------------------
 # Perfil do ESMF
@@ -596,6 +599,17 @@ def le_passos_mpas(path: Path) -> Dict[str, float]:
     return out if out["passos"] else {}
 
 
+def trabalho_mpas(passos: Dict[str, float]) -> Optional[float]:
+    """Integração + diagnóstico + saída do MPAS (somas por passo)."""
+    if not passos or not passos.get("integracao_s"):
+        return None
+    return passos["integracao_s"] + passos.get("diagnostico_s", 0.0) + passos.get("saida_s", 0.0)
+
+
+def _soma(*v: Optional[float]) -> Optional[float]:
+    return None if any(x is None for x in v) else sum(v)
+
+
 def acha_log_mpas(d: Path) -> Tuple[Optional[Path], Dict[str, Tuple[float, int]],
                                      Dict[str, float], int]:
     """Log do MPAS: o primeiro candidato (ver candidatos_log_mpas) com a
@@ -695,6 +709,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="não roda o analisa_balanceamento_pets.py")
     a = p.parse_args(argv)
 
+    # Caminhos absolutos: o analisa_balanceamento_pets.py roda com cwd=C1,
+    # e um caminho relativo (--bench .) apontaria para o lugar errado.
+    for nome in ("bench", "c0", "c1", "perfil", "saida"):
+        if getattr(a, nome, None) is not None:
+            setattr(a, nome, getattr(a, nome).resolve())
     c0 = a.c0 or (a.bench / "C0" if a.bench else None)
     c1 = a.c1 or (a.bench / "C1" if a.bench else None)
     if c1 is None:
@@ -772,6 +791,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     integ_c1 = (passos_c1.get("integracao_s")
                 or timers_c1.get("time integration", (None, 0))[0])
     total_c0 = timers_c0.get("total time", (None, 0))[0]
+    trab_c0 = trabalho_mpas(passos_c0)
+    trab_c1 = trabalho_mpas(passos_c1)
 
     # ---- C1: tempos de referência
     comp_atm = next((r for r in linhas_comp if r["comp"].upper() in ("MPAS", "ATM")), None)
@@ -788,7 +809,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     teto = teto_por_campo(linhas_con)
 
     decomp = {
-        "parede_c0_s": parede_c0 or total_c0,
+        # C0 e C1 sem o lançamento do mpiexec: "total time" do MPAS em C0
+        # e a região [ESMF] em C1. O mpiexec de C0 fica só como referência.
+        "parede_c0_s": total_c0 or parede_c0,
+        "origem_parede_c0": ("timer total time do MPAS" if total_c0
+                             else "mpiexec (inclui o lançamento; não equivale a [ESMF])"),
+        "mpiexec_c0_s": parede_c0,
         "parede_c1_s": _valor(drv, "Max", "Total") if drv else None,
         "sobrecusto_acoplamento_s": None,
         "integracao_mpas_c0_s": integ_c0,
@@ -796,7 +822,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         "passos_mpas_c0": passos_c0.get("passos"),
         "passos_mpas_c1": passos_c1.get("passos"),
         "run_mpas_c1_s": run_atm_c1,
-        "custo_cap_atm_s": (run_atm_c1 - integ_c0) if (run_atm_c1 and integ_c0) else None,
+        "diagnostico_mpas_c0_s": passos_c0.get("diagnostico_s"),
+        "diagnostico_mpas_c1_s": passos_c1.get("diagnostico_s"),
+        "saida_mpas_c0_s": passos_c0.get("saida_s"),
+        "saida_mpas_c1_s": passos_c1.get("saida_s"),
+        "trabalho_mpas_c0_s": trab_c0,
+        "trabalho_mpas_c1_s": trab_c1,
+        # O Run do MPAS em C1 contém integração, diagnóstico e saída do
+        # próprio MPAS; o cap é o resto. Desconta o trabalho medido na mesma
+        # rodada; sem as linhas por passo em C1, usa o de C0 e, por último,
+        # só a integração de C0 (fórmula da v0.4, que superestima o cap).
+        "custo_cap_atm_s": None,
+        "origem_cap_atm": None,
         "custo_med_s": comp_med["run_s"] if comp_med else bal.get("med_total_s"),
         "custo_conectores_s": t_conectores,
         "espera_conectores_s": t_espera_con,
@@ -804,6 +841,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         "gargalo_c1": None,
         "mais_caro_c1": None,
     }
+    # As linhas por passo vêm do log do PET 0; o Run do mesmo PET, quando
+    # há tabelas por PET, evita somar ao cap o desequilíbrio entre PETs.
+    run_atm_pet0 = (por_pet.get(0, {}).get(comp_atm["comp"]) if comp_atm else None)
+    decomp["run_mpas_c1_pet0_s"] = run_atm_pet0
+    for run, base, origem in (
+            (run_atm_pet0, trab_c1, "Run(MPAS, PET 0) − trabalho do MPAS em C1"),
+            (run_atm_c1, trab_c1, "Run(MPAS, PET mais lento) − trabalho do MPAS em C1"),
+            (run_atm_c1, trab_c0, "Run(MPAS, PET mais lento) − trabalho do MPAS em C0"),
+            (run_atm_c1, integ_c0, "Run(MPAS) − integração de C0 (superestima)")):
+        if run and base:
+            decomp["custo_cap_atm_s"] = run - base
+            decomp["origem_cap_atm"] = origem
+            break
     if decomp["parede_c0_s"] and decomp["parede_c1_s"]:
         decomp["sobrecusto_acoplamento_s"] = decomp["parede_c1_s"] - decomp["parede_c0_s"]
     tot = {k: bal.get(f"{k}_total_s") for k in ("atm", "ocn", "ice")}
@@ -846,16 +896,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append("## 1. Decomposição\n")
     L.append("| Grandeza | Tempo (s) | Origem |")
     L.append("| --- | ---: | --- |")
-    L.append(f"| C0: tempo total do MPAS | {fmt(decomp['parede_c0_s'])} | timers do MPAS / mpiexec |")
+    L.append(f"| C0: tempo total do MPAS | {fmt(decomp['parede_c0_s'])} | {decomp['origem_parede_c0']} |")
+    L.append(f"| C0: mpiexec (referência) | {fmt(decomp['mpiexec_c0_s'])} | inclui o lançamento do MPI; não entra nas diferenças |")
     L.append(f"| C0: integração no tempo | {fmt(integ_c0)} | soma de `Timing for integration step` no PET 0 (ou timer `time integration`) |")
     L.append(f"| C1: integração no tempo | {fmt(integ_c1)} | idem; deve ficar próxima de C0 (S7) |")
+    L.append(f"| C0: diagnóstico + saída do MPAS | {fmt(_soma(decomp['diagnostico_mpas_c0_s'], decomp['saida_mpas_c0_s']))} | somas de `Timing for diagnostic computation` e `Timing for stream output` |")
+    L.append(f"| C1: diagnóstico + saída do MPAS | {fmt(_soma(decomp['diagnostico_mpas_c1_s'], decomp['saida_mpas_c1_s']))} | idem |")
     L.append(f"| C1: Run da atmosfera (PET mais lento) | {fmt(run_atm_c1)} | perfil do ESMF |")
-    L.append(f"| C1 − C0: cap da atmosfera | {fmt(decomp['custo_cap_atm_s'])} | diferença |")
+    L.append(f"| C1: Run da atmosfera (PET 0) | {fmt(decomp['run_mpas_c1_pet0_s'])} | tabela por PET; mesmo PET do log do MPAS |")
+    L.append(f"| C1: cap da atmosfera | {fmt(decomp['custo_cap_atm_s'])} | {decomp['origem_cap_atm'] or 'N/D'} |")
     L.append(f"| C1: mediador (Run) | {fmt(decomp['custo_med_s'])} | perfil do ESMF |")
     L.append(f"| C1: conectores, transferência (soma) | {fmt(t_conectores)} | perfil do ESMF, sem a espera |")
     L.append(f"| C1: espera dentro dos conectores (soma) | {fmt(t_espera_con)} | máximo − transferência |")
     L.append(f"| C1: tempo total do esmApp (`{drv.nome if drv else '?'}`) | {fmt(decomp['parede_c1_s'])} | perfil do ESMF |")
-    L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | diferença |")
+    L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | `[ESMF]` de C1 − tempo total de C0 |")
     L.append("")
     if decomp.get("gargalo_c1"):
         L.append(f"Componente mais lento em tempo de parede em C1 (o que faz os outros "

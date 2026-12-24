@@ -45,15 +45,15 @@ A decomposição que o extrator calcula:
 
 | Custo | Conta | Comentário |
 | --- | --- | --- |
-| sobrecusto total do acoplamento | parede(C1) − parede(C0) | inclui a espera pelo componente mais lento em tempo de parede (hoje, o oceano com 20 PETs) |
+| sobrecusto total do acoplamento | região `[ESMF]` de C1 − `total time` do MPAS em C0 | as duas sem o lançamento do `mpiexec`, que só C0 mede; inclui a inicialização do MOM6 e do SIS2 e a espera pelo componente mais lento em tempo de parede (hoje, o oceano com 20 PETs) |
 | custo computacional de cada componente | Run × PETs (PET·s) | mostra qual componente consome mais máquina (hoje, a atmosfera); não é o mesmo que o mais lento |
-| cap da atmosfera | Run do MPAS em C1 − `time integration` de C0 | binning para a grade de 1°, `inject_ocean_cells`, cópia de estados |
+| cap da atmosfera | Run do MPAS no PET 0 em C1 − trabalho do MPAS em C1 (integração + diagnóstico + saída, somas das linhas `Timing for ...` do log do PET 0) | binning para a grade de 1°, `inject_ocean_cells`, cópia de estados; as duas parcelas vêm do mesmo PET e da mesma rodada |
 | mediador | Run do MED em C1 | fluxos bulk NCAR, regrid interno, extrapolação |
 | cada conector | transferência: tempo do `<A>-TO-<B>` nos PETs da origem A; espera: máximo entre PETs − transferência | redistribuição e interpolação entre blocos de PETs; a espera é desbalanceamento (seção 5.2) |
 | por troca | custo ÷ número de chamadas | com `dt_coupling = 3600`, 24 trocas por dia |
 | por campo (estimado) | transferência do conector por troca ÷ número de campos | acréscimo no caminho crítico, com as tabelas por PET (seção 5.2); S6 |
 
-**Exemplo de leitura.** Os 93 s da atmosfera são medidos (128 + 20 + 4, 24/09/2026, `docs/uso-analisa-balanceamento.md`, seção 9.1); os demais números são ilustrativos. Se C0 levar 97 s, a atmosfera em C1 tiver 93 s de Run e o `time integration` de C0 for 84 s, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
+**Exemplo de leitura.** Os 93 s da atmosfera são medidos (128 + 20 + 4, 24/09/2026, `docs/uso-analisa-balanceamento.md`, seção 9.1); os demais números são ilustrativos. Se a atmosfera em C1 tiver 93 s de Run no PET 0 e o log do MPAS somar 84 s de integração, diagnóstico e saída, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
 
 **Mais caro não é o mesmo que mais lento.** Na referência medida de 24/09/2026 (128 + 20 + 4, 24 trocas), a atmosfera levou 93 s e o oceano 117 s de cálculo; o gelo ficou abaixo de 6 s. Em custo computacional, a atmosfera é de longe a mais cara: 93 s × 128 PETs ≈ 11 900 PET·s, contra 117 s × 20 PETs ≈ 2 340 PET·s do oceano, cerca de cinco vezes mais. É por isso que ela recebe 128 PETs. Mesmo assim, com essa divisão, o oceano termina o passo depois dela, e a atmosfera espera cerca de 24 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de parede e o mais caro em PET·s.
 
@@ -93,7 +93,8 @@ Chama o `run/run_esmApp.jaci` sem alterá-lo. O `.pbs` que ele gera só repassa 
 
 ```bash
 cd ..
-python3 $B/extrai_custo_base.py --bench .
+module load cray-python                     # na Jaci: python3 >= 3.7
+python3 $B/extrai_custo_base.py --bench "$PWD"
 ```
 
 Saídas em `bench-custo-base/`:
@@ -208,7 +209,7 @@ O custo por campo divide a transferência pelo número de trocas e de campos do 
 | S1 | o MPAS autônomo integra exatamente o período do acoplado com `config_start_time` e `config_run_duration` reescritos, e a física é a mesma (só muda a origem da TSM: arquivo em C0, oceano em C1) | `prepara-experimentos.sh` | contar `Begin timestep` no log do MPAS de C0 e de C1 (`grep -c 'Begin timestep' C0/log.atmosphere.0000.out C1/log.atmosphere.0000*.out`): mesmo número; o `custo_base.md` mostra os dois |
 | S2 | a atmosfera de C0 (1 nó exclusivo, 128 ranks) e a de C1 (bloco de 128 PETs alinhado a nó pelo `run_esmApp.jaci`) disputam os mesmos recursos | `roda-c0-mpas.sh` | banner `TOPO` do `esmApp_run.log` de C1 e o `PBS_NODEFILE` de C0 |
 | S3 | o `.pbs` gerado pelo `run_esmApp.jaci` tem uma linha que começa com `exec bash` | `shim/qsub` | o intermediário para com erro se não tiver |
-| S4 | as regras de cópia (INPUT/ e arquivos de mais de 50 MB por link, demais diretórios vazios) bastam para o experimento rodar sem escrever na base | `prepara-experimentos.sh` | rodar C1 uma vez e conferir a data dos arquivos da base |
+| S4 | as regras de cópia (INPUT/ e as entradas só lidas `x1.*`, `mpas_mesh.nc`, `OISST*.nc` e `grid_spec*.nc` por link; demais arquivos copiados; demais diretórios vazios) bastam para o experimento rodar sem escrever na base. Até a v0.4 os arquivos de mais de 50 MB iam por link, e o C1 do piloto regravou `MOM_IC.nc`, `tempsalt.nc`, `ucur.nc` e `vcur.nc` na base | `prepara-experimentos.sh` | depois de C1, `find <base> -newer benchmark.info -type f` deve sair vazio |
 | S5 | o `ESMF_Profile.summary` do ESMF 8.9.1 tem cabeçalho `Region ... Count ... Mean (s) ... Max (s) ...`, profundidade pela indentação, e as regiões dos componentes se chamam `[MPAS] RunPhase1`, `[MPAS-TO-MED] RunPhase1` etc.; `Max (s)` é o total do PET mais lento | `extrai_custo_base.py` | abrir o primeiro `ESMF_Profile.summary` real e o `custo_base_regioes.csv` |
 | S6 | todos os campos de um conector custam o mesmo (todos 2D, bilineares, entre o mesmo par de grades) | `extrai_custo_base.py` | listar os métodos no relatório dos conectores do PET 0 |
 | S7 | o `time integration` do MPAS em C1 é comparável ao de C0, apesar de o cap chamar o núcleo em blocos de dt_coupling/config_dt passos | `extrai_custo_base.py` | as linhas "C0/C1: integração no tempo" do `custo_base.md` (soma de `Timing for integration step` no PET 0) ficam próximas |

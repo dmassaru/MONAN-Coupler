@@ -24,17 +24,22 @@
 #   --npes-c0  PETs de C0 (padrão: atm_pet_count do nuopc.input da base).
 #
 # Regras da cópia (SUPOSIÇÃO S4, conferir na primeira vez):
-#   - diretório INPUT/ e arquivos com mais de 50 MB: link simbólico;
+#   - diretório INPUT/ e entradas grandes só lidas (x1.*, mpas_mesh.nc,
+#     OISST*.nc, grid_spec*.nc): link simbólico;
 #   - demais diretórios (RESTART/, logs/, diag_*/ ...): criados vazios, para
 #     que nenhuma saída caia no diretório da base;
-#   - demais arquivos: cópia (a configuração fica congelada no benchmark).
+#   - demais arquivos, de qualquer tamanho: cópia. O MOM6 regrava na raiz
+#     MOM_IC.nc, tempsalt.nc, ucur.nc e vcur.nc; com link, a rodada
+#     escreveria na base (visto no piloto de 24/12/2026, conferência S4).
 #
 # INPE / CGCT / DIMNT, GT Acoplamento de Modelos
 #=============================================================================
 set -euo pipefail
 
 BASE=""; DEST=""; EXE_C0=""; NPES_C0=""
-LIMITE_LINK_MB=50
+# Entradas da raiz que os modelos só leem: as únicas ligadas por link.
+SO_LEITURA=( 'x1.*' 'mpas_mesh.nc' 'OISST*.nc' 'grid_spec*.nc' )
+LIMITE_AVISO_MB=50
 
 usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 morre() { printf '\nERRO: %s\n' "$*" >&2; exit 1; }
@@ -106,6 +111,15 @@ DURACAO_MPAS="$(printf '%d_%02d:%02d:%02d' $(( dur / 86400 )) $(( dur % 86400 / 
 #-----------------------------------------------------------------------------
 # Cópia de um diretório de experimento, com as regras do cabeçalho.
 #-----------------------------------------------------------------------------
+so_leitura() {   # $1 = nome; verdadeiro se casa com SO_LEITURA
+  local pat
+  for pat in "${SO_LEITURA[@]}"; do
+    # shellcheck disable=SC2053
+    [[ "$1" == ${pat} ]] && return 0
+  done
+  return 1
+}
+
 copia_experimento() {   # $1 = destino
   local d="$1" item nome tam
   mkdir -p "${d}"
@@ -119,11 +133,13 @@ copia_experimento() {   # $1 = destino
       if [[ "${nome}" == "INPUT" ]]; then ln -s "${item}" "${d}/${nome}"
       else mkdir -p "${d}/${nome}"; fi
     else
-      tam=$(( $(stat -L -c %s "${item}") / 1048576 ))
-      if (( tam > LIMITE_LINK_MB )) || [[ -L "${item}" ]]; then
+      if so_leitura "${nome}"; then
         ln -s "$(readlink -f "${item}")" "${d}/${nome}"
       else
-        cp -p "${item}" "${d}/${nome}"
+        tam=$(( $(stat -L -c %s "${item}") / 1048576 ))
+        (( tam > LIMITE_AVISO_MB )) && \
+          printf '  cópia de %s (%d MB): pode ser regravado pela rodada\n' "${nome}" "${tam}"
+        cp -pL "${item}" "${d}/${nome}"
       fi
     fi
   done
