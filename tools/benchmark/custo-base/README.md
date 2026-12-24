@@ -23,14 +23,14 @@ Os números de C1 servem depois de referência para o experimento com vegetaçã
 ```
  C1, um passo de acoplamento (concorrente, 3600 s simulados)
  ─────────────────────────────────────────────────────────────────────►  tempo
- PET 0..127   │MED→MPAS│ MPAS: 60 passos de 60 s + cap (binning 1°) │ ...espera... │MPAS→MED│ MED │
+ PET 0..127   │MED→MPAS│ MPAS: passos de config_dt + cap (binning 1°) │ ..espera... │MPAS→MED│ MED │
  PET 128..147 │MED→OCN │ OCN (MOM6)                                         │OCN→MED │ MED │
  PET 148..151 │MED→ICE │ ICE (SIS2) │ ......... espera .....................│ICE→MED │ MED │
               └─conectores─┘                                              └conectores┘ mediador
                                                     (o MED roda em todos os 152 PETs)
 
  C0, o mesmo período
- PET 0..127   │ MPAS: 60 passos de 60 s │ MPAS: 60 passos │ ...
+ PET 0..127   │ MPAS: passos de config_dt │ MPAS: idem │ ...
 ```
 
 | Grandeza | Fonte | Ferramenta |
@@ -69,7 +69,7 @@ bash $B/prepara-experimentos.sh --base /caminho/exp-152 --dest bench-custo-base 
      --exe-c0 /caminho/MONAN-Model/atmosphere_model
 ```
 
-O script lê o `nuopc.input` da base, confere `log_kind = 'multi'` e `log_level = 'info'` (necessários ao extrator), copia a configuração, liga por link simbólico o `INPUT/` e os arquivos grandes e grava `bench-custo-base/benchmark.info` com a revisão, os PETs e o número de passos. No `namelist.atmosphere` de C0 ele reescreve `config_start_time`, `config_run_duration` e `config_dt` para coincidirem com `start_date`, `stop_date` e `dt_atm` do `nuopc.input` (S1).
+O script lê o `nuopc.input` da base, confere `log_kind = 'multi'` e `log_level = 'info'` (necessários ao extrator), copia a configuração, liga por link simbólico o `INPUT/` e os arquivos grandes e grava `bench-custo-base/benchmark.info` com a revisão, os PETs e o número de passos. No `namelist.atmosphere` de C0 ele reescreve `config_start_time` e `config_run_duration` para coincidirem com `start_date` e `stop_date` do `nuopc.input` (S1). O `config_dt` fica o da base: no acoplado, o relógio do MPAS avança com o `config_dt` do `namelist.atmosphere`, e o `dt_atm` do `nuopc.input` não muda o passo. Se os dois diferirem, o script avisa; o `config_dt` usado fica no `benchmark.info`.
 
 **Passo 2. Rodar C0.**
 
@@ -211,7 +211,7 @@ O custo por campo divide a transferência pelo número de trocas e de campos do 
 | S4 | as regras de cópia (INPUT/ e arquivos de mais de 50 MB por link, demais diretórios vazios) bastam para o experimento rodar sem escrever na base | `prepara-experimentos.sh` | rodar C1 uma vez e conferir a data dos arquivos da base |
 | S5 | o `ESMF_Profile.summary` do ESMF 8.9.1 tem cabeçalho `Region ... Count ... Mean (s) ... Max (s) ...`, profundidade pela indentação, e as regiões dos componentes se chamam `[MPAS] RunPhase1`, `[MPAS-TO-MED] RunPhase1` etc.; `Max (s)` é o total do PET mais lento | `extrai_custo_base.py` | abrir o primeiro `ESMF_Profile.summary` real e o `custo_base_regioes.csv` |
 | S6 | todos os campos de um conector custam o mesmo (todos 2D, bilineares, entre o mesmo par de grades) | `extrai_custo_base.py` | listar os métodos no relatório dos conectores do PET 0 |
-| S7 | o `time integration` do MPAS em C1 é comparável ao de C0, apesar de o cap chamar o núcleo em blocos de 60 passos | `extrai_custo_base.py` | a tabela de timers do `log.atmosphere.0000.d0001.out` de C1 aparece em `custo_base.json` (`timers_mpas_c1`); a linha "Timers do MPAS" do `custo_base.md` diz de onde leu ou por que não leu |
+| S7 | o `time integration` do MPAS em C1 é comparável ao de C0, apesar de o cap chamar o núcleo em blocos de dt_coupling/config_dt passos | `extrai_custo_base.py` | a tabela de timers do `log.atmosphere.0000.d0001.out` de C1 aparece em `custo_base.json` (`timers_mpas_c1`); a linha "Timers do MPAS" do `custo_base.md` diz de onde leu ou por que não leu |
 | S8 | as regiões do `coupler_trace` aparecem no summary aninhadas na fase do componente, com o nome exato passado a `ESMF_TraceRegionEnter` | `extrai_custo_base.py` | procurar `MED:` e `regrid:` no `custo_base_regioes.csv` |
 | S9 | o tempo de cada conector inclui espera (o mediador ocupa todos os PETs, e um PET que termina antes espera dentro do conector de saída) | `extrai_custo_base.py` | **confirmada** na rodada 3 de 23/12/2026: `MPAS-TO-MED` levou 0,006 s no PET 0 (atmosfera) e 83,7 s no PET 148 (gelo). Desde a 0.4, o extrator separa transferência e espera (seção 5.2) |
 | S10 | com `log_kind = 'multi'` e saída `TEXT`, o ESMF 8.9.1 grava a tabela por PET no log do PET (`Region Timings`), e não em `ESMF_Profile.NNN` | `extrai_custo_base.py` | **confirmada** na rodada 3: só o `ESMF_Profile.summary` foi criado, e os 152 `logs/PET*.esmApp.log` têm a tabela |
