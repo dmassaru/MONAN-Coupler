@@ -10,8 +10,9 @@ Lê os resultados dos dois experimentos montados por prepara-experimentos.sh:
       o tempo de parede do mpiexec (logs/c0_run.log).
   C1  acoplado, com ESMF_RUNTIME_PROFILE=ON: ESMF_Profile.summary (tempo de
       cada fase de componente e de conector, resumido sobre os PETs), os
-      logs por PET (lidos pelo analisa_balanceamento_pets.py) e o relatório
-      dos conectores no log do PET 0 (lista de campos de cada conector).
+      logs por PET (lidos pelo analisa_balanceamento_pets.py), o relatório
+      dos conectores no log do PET 0 (lista de campos de cada conector) e a
+      tabela de timers do MPAS (log.atmosphere.0000.d0001.out).
 
 e escreve no diretório do benchmark:
 
@@ -541,6 +542,30 @@ def le_timers_mpas(path: Path) -> Dict[str, Tuple[float, int]]:
     return out
 
 
+# Nome do log do MPAS: o mpas_log acrescenta ".dNNNN" quando o domainID é
+# maior que zero. Em C0 (atmosphere_model autônomo) o domínio é o 0 e o log
+# é log.atmosphere.0000.out; no acoplado, o cap cria o domínio 1, e o
+# run_esmApp.jaci usa log.atmosphere.0000.d0001.out (LOG_ATM).
+LOGS_MPAS_C0 = ("log.atmosphere.0000.out",)
+LOGS_MPAS_C1 = ("log.atmosphere.0000.d0001.out", "log.atmosphere.0000.out")
+
+
+def acha_log_mpas(d: Path, nomes: Tuple[str, ...]) -> Optional[Path]:
+    """Primeiro log do MPAS que existe em d, na ordem de nomes."""
+    for nome in nomes:
+        if (d / nome).is_file():
+            return d / nome
+    return None
+
+
+def situacao_timers(log: Optional[Path], timers: Dict, nomes: Tuple[str, ...]) -> str:
+    if log is None:
+        return "log do MPAS não encontrado (" + " ou ".join(nomes) + ")"
+    if not timers:
+        return f"`{log.name}` existe, mas não tem a tabela de timers"
+    return f"lidos de `{log.name}`"
+
+
 def le_parede(path: Path, padrao: str) -> Optional[float]:
     if not path.is_file():
         return None
@@ -679,10 +704,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         if script.is_file():
             bal = roda_balanceamento(c1, script, steps)
 
-    timers_c1 = le_timers_mpas(c1 / "log.atmosphere.0000.out")
+    log_c1 = acha_log_mpas(c1, LOGS_MPAS_C1)
+    timers_c1 = le_timers_mpas(log_c1) if log_c1 else {}
+    sit_timers_c1 = situacao_timers(log_c1, timers_c1, LOGS_MPAS_C1)
 
     # ---- C0
-    timers_c0 = le_timers_mpas(c0 / "log.atmosphere.0000.out") if c0 else {}
+    log_c0 = acha_log_mpas(c0, LOGS_MPAS_C0) if c0 else None
+    timers_c0 = le_timers_mpas(log_c0) if log_c0 else {}
+    sit_timers_c0 = (situacao_timers(log_c0, timers_c0, LOGS_MPAS_C0) if c0
+                     else "sem C0")
     parede_c0 = le_parede(c0 / "logs" / "c0_run.log", r"parede_mpiexec_s=([\d.]+)") if c0 else None
     integ_c0 = timers_c0.get("time integration", (None, 0))[0]
     total_c0 = timers_c0.get("total time", (None, 0))[0]
@@ -738,6 +768,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "balanceamento_c1": bal,
         "timers_mpas_c0": {k: v[0] for k, v in timers_c0.items()},
         "timers_mpas_c1": {k: v[0] for k, v in timers_c1.items()},
+        "situacao_timers_mpas": {"c0": sit_timers_c0, "c1": sit_timers_c1},
         "perfil": str(perfil),
         "tabelas_por_pet": fonte_por_pet,
     }
@@ -775,6 +806,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                  f"**{decomp['mais_caro_c1'].upper()}**. O mais lento e o mais caro podem "
                  f"diferir: o tempo de parede depende de quantos PETs cada componente "
                  f"recebeu.\n")
+    L.append(f"Timers do MPAS: C0, {sit_timers_c0}; C1, {sit_timers_c1}.\n")
     L.append("## 2. Componentes em C1\n")
     L.append("| Componente | Run (s) | Chamadas | Por troca (s) | Por passo (s) | Init (s) | PETs | Run × PETs (PET·s) |")
     L.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
