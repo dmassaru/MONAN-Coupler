@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.4 (23/12/2026). A rodada C1 já foi feita três vezes na Jaci (23/12/2026); C0 ainda não. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S9** (seção 6).
+Versão 0.5 (25/12/2026). C0 e C1 já foram medidos na Jaci, três vezes cada (24/12/2026), e os resultados estão na seção 2.1. A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
 
 ## 1. Para que serve
 
@@ -53,9 +53,48 @@ A decomposição que o extrator calcula:
 | por troca | custo ÷ número de chamadas | com `dt_coupling = 3600`, 24 trocas por dia |
 | por campo (estimado) | transferência do conector por troca ÷ número de campos | acréscimo no caminho crítico, com as tabelas por PET (seção 5.2); S6 |
 
-**Exemplo de leitura.** Os 93 s da atmosfera são medidos (128 + 20 + 4, 24/09/2026, `docs/uso-analisa-balanceamento.md`, seção 9.1); os demais números são ilustrativos. Se a atmosfera em C1 tiver 93 s de Run no PET 0 e o log do MPAS somar 84 s de integração, diagnóstico e saída, o cap da atmosfera custa 93 − 84 = 9 s em 24 trocas, ou 0,375 s por troca. Se o conector `MPAS-TO-MED` levar 1,5 s em 24 trocas com 3 campos, cada campo custa cerca de 1,5 ÷ 24 ÷ 3 ≈ 0,021 s por troca. É esse custo por campo e por troca que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
+**Exemplo de leitura.** Se a atmosfera em C1 tiver 82,7 s de Run no PET 0 e o log do MPAS somar 75,1 s de integração, diagnóstico e saída, o cap da atmosfera custa 82,7 − 75,1 = 7,6 s em 24 trocas, ou cerca de 0,3 s por troca (números da rep1 de 24/12/2026). O custo por campo e por troca dos conectores e das interpolações é o que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
 
-**Mais caro não é o mesmo que mais lento.** Na referência medida de 24/09/2026 (128 + 20 + 4, 24 trocas), a atmosfera levou 93 s e o oceano 117 s de cálculo; o gelo ficou abaixo de 6 s. Em custo computacional, a atmosfera é de longe a mais cara: 93 s × 128 PETs ≈ 11 900 PET·s, contra 117 s × 20 PETs ≈ 2 340 PET·s do oceano, cerca de cinco vezes mais. É por isso que ela recebe 128 PETs. Mesmo assim, com essa divisão, o oceano termina o passo depois dela, e a atmosfera espera cerca de 24 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de parede e o mais caro em PET·s.
+**Mais caro não é o mesmo que mais lento.** Com 128 + 20 + 4 PETs, a atmosfera levou cerca de 83 s de Run e o oceano cerca de 113 s; o gelo, 6 s. Em custo computacional, a atmosfera é de longe a mais cara: 83 s × 128 PETs ≈ 10 600 PET·s, contra 113 s × 20 PETs ≈ 2 260 PET·s do oceano. Mesmo assim, o oceano termina o passo depois dela, e a atmosfera espera cerca de 30 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de parede e o mais caro em PET·s.
+
+### 2.1 Resultados na Jaci (24 e 25/12/2026)
+
+Extrator v0.5, 1 dia simulado (2026-03-29), 144 passos de 600 s do MPAS, revisão `2fb9587` (binário igual ao da `develop` em `a9d43f4`). As três repetições passaram na comparação bit a bit com a linha de base `BENCH-REF-7f89d92`. Média das três repetições, com a amplitude entre parênteses, em segundos:
+
+| Grandeza | Valor (s) |
+| --- | ---: |
+| C0: `total time` do MPAS | 77,99 (0,49) |
+| C1: região `[ESMF]` | 141,26 (2,75) |
+| C1 − C0 (+81 %) | 63,28 (2,61) |
+| espera pelo oceano (Run OCN − Run MPAS) | 30,5 |
+| inicialização a mais (estimativa por diferença) | ≈ 22,3 |
+| cap da atmosfera | 7,57 (0,10) |
+| mediador | 2,78 (0,14) |
+| transferência nos conectores | 0,17 (0,05) |
+
+Frequência de troca (uma rodada de cada, C0 da rep1):
+
+| `dt_coupling` | C1 (s) | C1 − C0 (s) | Cap (s) | Mediador (s) | Espera pelo oceano (s) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3600 (média) | 141,3 | 63,3 | 7,6 | 2,8 | 30,5 |
+| 1800 | 142,1 | 64,4 | 14,8 | 5,2 | 21,7 |
+| 600 | 207,7 | 130,0 | 43,5 | 15,1 | 49,0 |
+| 600, sem diagnósticos | 193,6 | 115,9 | 37,7 | 2,8 | 52,9 |
+
+Como ler:
+
+- Com troca a cada 1800 s, o custo a mais cabe na espera pelo oceano, e o total quase não muda.
+- Com troca a cada 600 s, o total sobe 66 s: o oceano (+54 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e o mediador (+12 s). O cap sobe 36 s, mas esse aumento fica dentro da espera pelo oceano.
+- Sem os diagnósticos, cada troca custa cerca de 0,26 s no cap e 0,02 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
+- O trabalho do cap se repete por campo (importação: `FieldGather` e `VMBroadcast` por campo; exportação: dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). Se o custo for proporcional ao número de campos (SUPOSIÇÃO, não testada), são cerca de 0,013 s por campo e por troca.
+
+Os diagnósticos têm três chaves, todas ligadas na linha de base (desligá-las muda a comparação bit a bit dos arquivos):
+
+| Escrita | Chave | Arquivo |
+| --- | --- | --- |
+| `diag_export/` (cap da atmosfera) | `write_netcdf` em `&nuopc_netcdf` | `nuopc.input` |
+| `monan2_import` (cap da atmosfera) | `write_import_diag` em `&nuopc_docn` | `nuopc.input` |
+| `diag_import/mom6_import_*.nc` (mediador, `MED:write_import_fields`) | `write_import_diag` em `&mom6_output` | `mom6_output.nml` |
 
 ## 3. Como usar
 
@@ -110,7 +149,7 @@ Saídas em `bench-custo-base/`:
 
 ## 4. Custo do próprio perfil
 
-O perfil do ESMF mede apenas as fases dos componentes e dos conectores, algumas centenas de regiões por passo, e o acréscimo esperado é pequeno. Para confirmar, compare o tempo de job de C1 com a referência sem perfil de 24/09/2026 (128 + 20 + 4, 158 s de job, `docs/uso-analisa-balanceamento.md`, seção 9.1). Diferença acima de alguns segundos indica que o perfil interfere, e nesse caso use `ESMF_RUNTIME_PROFILE_OUTPUT=SUMMARY` (sem as tabelas por PET nos logs).
+O perfil do ESMF mede apenas as fases dos componentes e dos conectores, algumas centenas de regiões por passo, e o acréscimo esperado é pequeno. Na Jaci (24/12/2026), o job da V1, sem perfil, levou 153 s, e os três C1 com perfil, de 156 a 159 s: de 3 a 6 s a mais, uma rodada sem perfil só. Diferença bem maior que essa indica que o perfil interfere, e nesse caso use `ESMF_RUNTIME_PROFILE_OUTPUT=SUMMARY` (sem as tabelas por PET nos logs).
 
 ## 5. Custo por etapa e por campo dentro do mediador
 
@@ -142,9 +181,9 @@ As etapas só locais (`zero_med_fluxes`, `ice_fraction_without_sis2`, `apply_nat
 | Lacuna | Por quê | Como resolver |
 | --- | --- | --- |
 | custo por campo **medido** nos conectores | o conector do NUOPC executa a lista inteira numa só operação | experimento com a lista de campos reduzida, ou aceitar a estimativa proporcional (S6) |
-| partes do cap da atmosfera (binning, `inject_ocean_cells`) | o cap é uma fase só no perfil | regiões do `coupler_trace` no cap, do mesmo modo que no mediador |
+| partes do cap da atmosfera (importação, binning, `inject_ocean_cells`, diagnósticos) e o custo por campo no cap | o cap é uma fase só no perfil | regiões do `coupler_trace` no cap, do mesmo modo que no mediador |
 | campos dentro da física bulk | `compute_fluxes` calcula todos os fluxos juntos | não se separa: o custo da física é por etapa |
-| custo de memória | fora do escopo desta versão | `qstat -x -f <job> \| grep resources_used.mem` nos dois jobs |
+| custo de memória | o `resources_used.mem` do PBS não é confiável na Jaci (C0 aparece com 4096 kb) | rodada à parte com `/usr/bin/time -v` em cada processo, seção 11.2 do roteiro de execução na Jaci |
 
 ### 5.2 Transferência e espera nos conectores
 
