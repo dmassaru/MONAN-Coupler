@@ -29,10 +29,12 @@
 !-----------------------------------------------------------------------
 ! &nuopc_driver
 !   start_date, stop_date  período da rodada, 'AAAA-MM-DD'
-!   dt_coupling  intervalo de acoplamento [s], múltiplo de dt_atm
+!   dt_coupling  intervalo de acoplamento [s], múltiplo do config_dt
+!                do namelist.atmosphere
 !                (padrão 1800; 3600 é o usado com o MOM6 global)
-!   dt_atm       passo do MONAN-A [s]; igual a config_dt do
-!                namelist.atmosphere
+!   dt_atm       sem efeito: o passo do MONAN-A é o config_dt do
+!                namelist.atmosphere (600 s na produção); a leitura
+!                só confere se dt_coupling é múltiplo dele
 !   log_dir      diretório dos logs do ESMF e da saída padrão
 !   log_kind     'multi': um log por PET, sempre (padrão; necessário às
 !                ferramentas de tempo por passo e à validação)
@@ -153,12 +155,16 @@
 !-----------------------------------------------------------------------
 ! &nuopc_docn
 ! Lido sempre, também com o MOM6: write_import_diag e import_diag_dir
-! valem para os dois oceanos.
+! valem para a atmosfera e para o oceano de dados.
 !
 !   write_import_diag  grava em <import_diag_dir> os campos que a
-!                      atmosfera e o oceano recebem (monan2_import_*.nc,
-!                      mom6_import_*.nc), um arquivo por passo; faz parte
-!                      dos arquivos comparados na validação
+!                      atmosfera recebe (monan2_import_*.nc) e, com o
+!                      DOCN, os que ele lê dos arquivos
+!                      (docn_import_*.nc), um arquivo por passo; faz
+!                      parte dos arquivos comparados na validação
+!   Os campos que o MOM6 recebe (mom6_import_*.nc) têm chave própria:
+!   write_import_diag em &mom6_output, no arquivo mom6_output.nml do
+!   diretório de execução (sem o arquivo, não são gravados)
 !
 ! Demais chaves: só com ocn_model = 'docn' ou use_docn_ice = .true.
 !   docn_mode          'netcdf' (único modo: lê os arquivos abaixo)
