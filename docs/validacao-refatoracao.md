@@ -47,6 +47,8 @@ Variáveis opcionais: `REF` (padrão: a pasta que contém `Coupler-Install/`), `
 
 O `nuopc.input` da raiz usa as chaves por modelo, e o da R-NOFMA-02, as antigas; os dois dão os mesmos valores à leitura, conferido localmente pelo `test_config` e na Jaci pela rodada R-NUOPC-RAIZ (08/10/2026). Por isso o `compara.txt` traz o aviso "o nuopc.input ATUAL difere do congelado na base", com as linhas das chaves: é esperado. Uma mudança no `nuopc.input` da raiz que altere um valor lido aparece antes, na conferência local `config`, que compara a leitura do arquivo com a da versão anterior. Para usar outro executável, `ESMAPP_BIN=<caminho>` antes do `submete`.
 
+**Vegetação sintética.** Ela não muda resultados: ligada ou desligada, a rodada deve dar PASS contra a mesma linha de base. Para validar com ela, acrescente o grupo `&nuopc_veg` ao `nuopc.input` da rodada depois do `prepara`. O `compara` avisa que o `nuopc.input` e o relatório de acoplamento diferem, o que é esperado.
+
 Não altere o repositório (`git switch`, `git am`, `make`) enquanto o job estiver na fila ou rodando.
 
 ### 2.1 Relatório de acoplamento

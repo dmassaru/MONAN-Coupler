@@ -38,7 +38,7 @@
 # ─── Constantes do projeto ────────────────────────────────────────────────────
 readonly PBS_SCRIPT="esmApp-integrado.pbs"
 readonly LOG_RUN="logs/esmApp_run.log"
-readonly LOG_ATM="log.atmosphere.0000.d0001.out"
+readonly LOG_ATM="log.atmosphere.0000*.out"
 readonly CONFIG_FILE="nuopc.input"
 readonly SETENV_SCRIPT="setenv-gnu.bash"
 
@@ -681,7 +681,7 @@ Saídas:
   esmApp-integrado.pbs                          script PBS gerado
   logs/esmApp_run.log                           stdout/stderr do mpiexec
   logs/PET*.esmApp.log                          logs ESMF por PET
-  log.atmosphere.0000.d0001.out                 log interno MONAN-A
+  log.atmosphere.0000*.out                      log interno MONAN-A
   diag_export/monan_export_YYYYMMDD_HHMMSS.nc   campos exportados
   diag_import/mom6_import_YYYYMMDD_HHMMSS.nc    fluxos ATM→OCN (se ativo)
 HELP

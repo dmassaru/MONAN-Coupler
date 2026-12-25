@@ -11,7 +11,7 @@ Para o estado atual da refatoração, as linhas de base e como validar uma alter
 
 ## Arquitetura
 
-Quatro componentes NUOPC orquestrados por um driver único sob um relógio ESMF global. O componente de gelo (ICE, cap do SIS2) é opcional e só é criado com `ice_model = 'sis2'` (chave antiga: `use_sis2_dynamic = .true.`).
+Quatro componentes NUOPC orquestrados por um driver único sob um relógio ESMF global. Um quinto, `VEG`, a vegetação sintética do benchmark, só existe com o grupo `&nuopc_veg` (ver "Configuração do acoplamento"). O componente de gelo (ICE, cap do SIS2) é opcional e só é criado com `ice_model = 'sis2'` (chave antiga: `use_sis2_dynamic = .true.`).
 
 ```text
         esmApp.F90  (programa principal)
@@ -107,7 +107,7 @@ MONAN-Coupler/
 │   └── shared/      configuração (coupler_config; o grupo da vegetação sintética em veg_config), utilitários (coupler_utils), registro (coupler_log), regiões de tempo do perfil do ESMF (coupler_trace), leitor dos dados oceânicos do DOCN e do MOM6 (ocn_data_reader), allreduce, tempo, diag_bitsum
 ├── models/          submódulos: atmos/MONAN-Model, ocean/MOM6-examples
 ├── run/             run_esmApp.jaci, setenv-gnu.bash, setenv-site.bash
-├── tools/           apoio: coupler, postproc, animation, atmos, ocean, dev
+├── tools/           apoio: coupler, postproc, animation, atmos, ocean, dev, benchmark (custo do acoplamento)
 ├── docs/            documentação técnica
 ├── nuopc.input      configuração da rodada
 ├── Makefile         compilação de bin/esmApp
@@ -173,7 +173,17 @@ O código do acoplador é compilado sem fusão de multiplicação e soma (`-ffp-
 
 ## Saídas e pós-processamento
 
-Com o diagnóstico ativo, a rodada grava campos exportados em `diag_export/` e campos importados em `diag_import/` (`monan2_import_*.nc` no lado atmosférico e `mom6_import_*.nc` no lado oceânico), além dos logs do ESMF em `logs/`. Os scripts em `tools/` apoiam a análise: `tools/postproc/` para pós-processamento dos NetCDF, `tools/animation/` para animações, `tools/coupler/` para balanceamento de PETs, testes de modo e baterias de reprodutibilidade binária, `tools/atmos/` para as partições METIS e o teste do MPAS autônomo, `tools/ocean/` para a divisão de domínio do MOM6, e `tools/dev/` para linhas de base de comparação e o ambiente do `nccmp`. O catálogo completo, com a pergunta que cada ferramenta responde, está em [`docs/ferramentas.md`](docs/ferramentas.md).
+Com o diagnóstico ativo, a rodada grava campos exportados em `diag_export/` e campos importados em `diag_import/` (`monan2_import_*.nc` no lado atmosférico e `mom6_import_*.nc` no lado oceânico), além dos logs do ESMF em `logs/`. O log do MONAN-A fica na raiz da rodada, em `log.atmosphere.0000*.out` (no acoplado, o nome real termina em `.d****.out`, com asteriscos). Os scripts em `tools/` apoiam a análise: `tools/postproc/` para pós-processamento dos NetCDF, `tools/animation/` para animações, `tools/coupler/` para balanceamento de PETs, testes de modo e baterias de reprodutibilidade binária, `tools/atmos/` para as partições METIS e o teste do MPAS autônomo, `tools/ocean/` para a divisão de domínio do MOM6, e `tools/dev/` para linhas de base de comparação e o ambiente do `nccmp`. O catálogo completo, com a pergunta que cada ferramenta responde, está em [`docs/ferramentas.md`](docs/ferramentas.md).
+
+Cada diagnóstico tem a sua chave:
+
+| Arquivos | Chave | Onde |
+| --- | --- | --- |
+| `diag_export/monan_export_*.nc` | `write_netcdf` em `&nuopc_netcdf` | `nuopc.input` |
+| `diag_import/monan2_import_*.nc` | `write_import_diag` em `&nuopc_docn` | `nuopc.input` |
+| `diag_import/mom6_import_*.nc` | `write_import_diag` em `&mom6_output` | `mom6_output.nml` |
+
+Os três ficam ligados na validação, que compara esses arquivos.
 
 A chave `log_level` do `&nuopc_driver` escolhe quais mensagens do acoplador vão para os logs do ESMF:
 
@@ -194,7 +204,7 @@ Para validar uma alteração de código que não deve mudar resultados, compare 
 | Cuidado | Motivo |
 | --- | --- |
 | Um diretório novo para cada rodada | saídas antigas misturadas às novas já produziram um FAIL sem causa no código |
-| `nuopc.input` copiado de `baseline/<rótulo>/config/` | o mesmo arquivo nas duas rodadas |
+| `nuopc.input` da raiz do repositório, que o `valida_rodada.bash prepara` copia | dá os mesmos valores do arquivo da linha de base; `NUOPC=base` usa o da linha de base |
 | `-n` igual à soma das contagens de PET, também no `--check` | o `--check` sem `-n` assume 4 processos |
 | Executável alternativo por `ESMAPP_BIN` | o cabeçalho do log registra caminho e data do executável usado |
 | `compara-linha-base.bash -e` | confere também as entradas pela soma registrada na linha de base |
@@ -214,6 +224,7 @@ Guias de uso das ferramentas:
 | [`uso-gen-metis.md`](docs/uso-gen-metis.md) | `gen-metis.bash` |
 | [`domain-mom6.md`](docs/domain-mom6.md) | `domain-mom6.bash` |
 | [`uso-analisa-balanceamento.md`](docs/uso-analisa-balanceamento.md) | `analisa_balanceamento_pets.py` |
+| [`README.md`](tools/benchmark/custo-base/README.md) de `tools/benchmark/custo-base` | benchmark do acoplamento (C0, C1 e C2): `prepara-experimentos.sh`, `roda-c0-mpas.sh`, `roda-c1-perfil.sh`, `extrai_custo_base.py`, `extrai_custo_veg.py` |
 | [`uso-mede-smt.md`](docs/uso-mede-smt.md) | `mede_smt.py` |
 | [`uso-smoke-tests.md`](docs/uso-smoke-tests.md) | `test-concurrent.bash`, `test-sequential-split.bash` |
 | [`uso-mede-taxa-repro.md`](docs/uso-mede-taxa-repro.md) | `mede-taxa-repro.sh` |

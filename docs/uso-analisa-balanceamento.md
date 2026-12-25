@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 Sistema acoplado MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Manual de uso de `tools/coupler/analisa_balanceamento_pets.py`, versão 14.22 (23/09/2026). Resultados de referência atualizados em 24/09/2026.
+Manual de uso de `tools/coupler/analisa_balanceamento_pets.py`, versão 14.22 (23/09/2026). Resultados de referência atualizados em 25/12/2026.
 
 ## 1. Para que serve
 
@@ -13,7 +13,16 @@ Ele responde à pergunta que o `plan-layout.py` não responde: dadas as contagen
 
 A diferença entre os dois é o momento de uso. O `plan-layout.py` roda antes, sobre uma razão arbitrária como 2:1, e trata de topologia de nós. Este roda depois, sobre tempo medido, e trata de balanceamento de trabalho. O ciclo natural é planejar com um, executar, medir com o outro, replanejar.
 
-**Um exemplo do que ele revela.** Na execução de 144 PETs de 23/09/2026 (128 para a atmosfera, 8 para o oceano, 8 para o gelo), a suposição natural era que a atmosfera, com física completa em 40 962 colunas, fosse o componente mais caro. O script mostrou o contrário: o oceano levava 201 s de cálculo, a atmosfera 97 s e o gelo 3,6 s. A atmosfera passava metade do tempo parada esperando o oceano. Sem a medida, o passo seguinte teria sido dar mais processadores à atmosfera, o que não aceleraria nada.
+**Um exemplo do que ele revela.** Na execução de 144 PETs de 23/09/2026 (128 para a atmosfera, 8 para o oceano, 8 para o gelo), a suposição natural era que a atmosfera, com física completa em 40 962 colunas, limitasse a velocidade. O script mostrou o contrário: o oceano levava 201 s de cálculo, a atmosfera 97 s e o gelo 3,6 s. A atmosfera passava metade do tempo parada esperando o oceano. Sem a medida, o passo seguinte teria sido dar mais processadores à atmosfera, o que não aceleraria nada.
+
+**O mais lento não é o mais caro.** São duas medidas diferentes, e o script trata da primeira:
+
+| Medida | O que diz | Na execução de 144 PETs |
+| --- | --- | --- |
+| tempo de parede (s) | quem faz os outros esperarem | oceano: 201 s, contra 97 s da atmosfera |
+| custo computacional (tempo × PETs, em PET·s) | quem consome mais máquina | atmosfera: 97 × 128 ≈ 12 400, contra 201 × 8 ≈ 1 600 do oceano |
+
+A atmosfera é cerca de oito vezes mais cara, mas divide o trabalho entre 128 PETs; o oceano, com 8, demora mais. O custo em PET·s é a base da divisão proporcional (seção 5) e aparece no relatório do benchmark (`tools/benchmark/custo-base/`).
 
 ## 2. Por que somar todas as chamadas Run
 
@@ -242,7 +251,8 @@ Desde a correção `B-ICE-DECOMP-01` (commit `a9e6935`), o cap do SIS2 segue a d
 | 64 + 4 + 4 | 72 | | | | 366 s |
 | 128 + 8 + 8 | 144 | 201 s | 97 s | 52% | 234 s |
 | 128 + 12 + 4 | 144 | 162 s | 92 s | 43% | 200 s |
-| 128 + 20 + 4 | 152 | 117 s | 93 s | 21% | 158 s |
+| 128 + 20 + 4 (24/09/2026) | 152 | 117 s | 93 s | 21% | 158 s |
+| 128 + 20 + 4 (24/12/2026, média de 3) | 152 | 113 s | 83 s | 27% | 156 a 159 s |
 
 O oceano foi o gargalo em todas as medições com 144 PETs ou mais, e o tempo do job acompanhou o dele: tirar 39 s do oceano (128 + 8 + 8 para 128 + 12 + 4) tirou 34 s do job. O MOM6, nesta grade de 180 × 155 pontos, escalou com eficiência de cerca de 83% de 8 para 12 PETs e de 84% de 12 para 20. O gelo nunca passou de 6 s de cálculo, e 4 PETs bastam para ele.
 
@@ -267,6 +277,8 @@ Esses números mostram também o limite da divisão proporcional (seção 5): a 
 **Escalonamento linear.** Ver a seção 5. A sugestão precisa de validação por execução.
 
 **A execução não é inferida sem a linha de INFO.** Ver a seção 4.
+
+**A vegetação sintética não é conhecida.** Com `&nuopc_veg` ligado, o componente `VEG` roda nos PETs da atmosfera e não aparece na tabela: o tempo parado da atmosfera inclui o tempo dele. Para medi-lo, use `tools/benchmark/custo-base/extrai_custo_veg.py`.
 
 **O layout real pode ser pior que o "melhor layout".** O MOM6 e o SIS2 escolhem sozinhos a fatoração com `LAYOUT = 0, 0`. A avaliação usa o melhor caso possível; confira no `MOM_parameter_doc.layout` e no `SIS_parameter_doc.layout` o layout que o modelo escolheu de fato.
 

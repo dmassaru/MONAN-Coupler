@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 Sistema acoplado MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Este documento lista as ferramentas usadas para compilar, executar, dimensionar, verificar e testar a reprodutibilidade do sistema de acoplamento, com a pergunta que cada uma responde e o guia de uso. Estado em 24/09/2026.
+Este documento lista as ferramentas usadas para compilar, executar, dimensionar, verificar e testar a reprodutibilidade do sistema de acoplamento, com a pergunta que cada uma responde e o guia de uso. Estado em 25/12/2026.
 
 ## 1. Visão geral
 
@@ -11,7 +11,7 @@ Este documento lista as ferramentas usadas para compilar, executar, dimensionar,
 | --- | --- | --- |
 | ambiente e execução | `run/setenv-site.bash`, `run/setenv-gnu.bash`, `run/run_esmApp.jaci` | como compilar e submeter uma execução? |
 | planejamento | `plan-layout.py`, `gen-metis.bash`, `domain-mom6.bash` | como distribuir PETs e nós, e o que cada componente precisa para essa distribuição? |
-| desempenho | `analisa_balanceamento_pets.py`, `mede_smt.py` | quanto tempo cada componente gasta, e quem limita a velocidade? |
+| desempenho | `analisa_balanceamento_pets.py`, `mede_smt.py`, `tools/benchmark/custo-base/` | quanto tempo cada componente gasta, e quem limita a velocidade? Quanto custa o acoplamento? |
 | funcionamento | `test-concurrent.bash`, `test-sequential-split.bash` | a configuração escolhida chega ao primeiro passo sem travar, e os componentes se sobrepõem? |
 | reprodutibilidade | `mede-taxa-repro.sh`, `roda-repro-reprodiag.sh`, `roda_repro_producao.sh`, `roda_repro_datm_mom6.sh`, `roda-repro-mpas-standalone.sh`, `set-nccmp-jaci.bash` | duas execuções idênticas dão o mesmo resultado bit a bit? Se não, onde nasce a diferença? |
 | regressão | `cria-linha-base.bash`, `compara-linha-base.bash` | uma alteração de código mudou o resultado? |
@@ -51,6 +51,8 @@ Quando um componente quebra, os outros esperam por ele e o job fica parado até 
 | --- | --- | --- |
 | `tools/coupler/analisa_balanceamento_pets.py` | lê os logs de uma execução concluída, mede o tempo de cada componente, mostra quanto cada um fica parado esperando o mais lento, e sugere uma divisão de PETs, com avaliação de viabilidade e ajuste prático (v14.22) | `docs/uso-analisa-balanceamento.md` |
 | `tools/coupler/mede_smt.py` | comparação controlada do efeito do SMT (dois fios por núcleo) no sistema acoplado | `docs/uso-mede-smt.md`, `docs/SMT-Jaci.md` |
+| `tools/benchmark/custo-base/prepara-experimentos.sh`, `roda-c0-mpas.sh`, `roda-c1-perfil.sh` | montam e rodam os experimentos do benchmark: MONAN-A sozinho (C0), acoplado (C1) e acoplado com a vegetação sintética (C2), com o perfil do ESMF | `tools/benchmark/custo-base/README.md` |
+| `tools/benchmark/custo-base/extrai_custo_base.py`, `extrai_custo_veg.py` | custo do acoplamento por parcela (cap, mediador, conectores, espera) e custo da vegetação por campo e por troca | `tools/benchmark/custo-base/README.md` |
 
 Referência medida em 23 e 24/09/2026 (concorrente, icebergs ligados, 24 horas simuladas; atmosfera + oceano + gelo):
 
@@ -60,6 +62,8 @@ Referência medida em 23 e 24/09/2026 (concorrente, icebergs ligados, 24 horas s
 | 128 + 8 + 8 | 144 | 234 s | oceano, 201 s (atmosfera 97 s) |
 | 128 + 12 + 4 | 144 | 200 s | oceano, 162 s |
 | 128 + 20 + 4 | 152 | 158 s | oceano, 117 s (atmosfera 93 s) |
+
+Repetida em 24/12/2026 com o perfil do ESMF ligado (média de 3 rodadas), a de 152 PETs deu 156 a 159 s, com o oceano em 113 s e a atmosfera em 83 s.
 
 Nesta grade, o oceano é o componente que limita a velocidade, e o gelo precisa de poucos PETs (4 bastam). Detalhes em `docs/uso-analisa-balanceamento.md`, seção 9.
 
@@ -89,7 +93,7 @@ Nesta grade, o oceano é o componente que limita a velocidade, e o gelo precisa 
 | `DIAG ice_fraction bitsum` | `src/mediator/med_diag.F90`, com `src/shared/diag_bitsum.F90`, só com `log_level = 'debug'` | checksum exato (soma inteira dos bits) do `Si_ifrac` em quatro etapas do mediador, gravado por PET; foi o instrumento que localizou a causa da não reprodutibilidade |
 | `DIAG ice_fraction source`, `destination` e `raw`, `DIAG ocean_mask` | `src/mediator/med_diag.F90`, só com `log_level = 'debug'` | valores do `Si_ifrac` e da máscara no PET 0, com 17 e 4 algarismos |
 | `DEBUG_CHKSUMS`, `DEBUG_SLOW_ICE`, `DEBUG_FAST_ICE` | `SIS_override` | checksums internos do SIS2 no `esmApp_run.log`; desligar em produção |
-| linha `B-CPL-TERMORDER-01` / `B-SRCTERM-01` no log do PET 0 | `src/driver/esm.F90` | confirma, a cada execução, que as 60 ligações entre componentes receberam as opções de reprodutibilidade (`sem espaco: 0`) |
+| linha `B-CPL-TERMORDER-01` / `B-SRCTERM-01` no log do PET 0 | `src/driver/esm.F90` | confirma, a cada execução, que as 60 ligações entre componentes (mais uma por campo da vegetação sintética, se ligada) receberam as opções de reprodutibilidade (`sem espaco: 0`) |
 
 **A regra que tornou o acoplador reprodutível.** Todo remapeamento precisa fixar as duas camadas de ordem de soma do ESMF: `srcTermProcessing = 0` na criação (`ESMF_FieldRegridStore`, com uma variável, porque o argumento é `intent(inout)`) e `termorderflag = ESMF_TERMORDER_SRCSEQ` na execução (`ESMF_FieldRegrid`); nas ligações entre componentes, `:termorder=srcseq:srcTermProcessing=0` em cada entrada de `CplList`. Qualquer remapeamento novo deve nascer assim, senão a reprodutibilidade pode voltar a se perder, e de forma intermitente.
 
@@ -115,6 +119,7 @@ Nesta grade, o oceano é o componente que limita a velocidade, e o gelo precisa 
 | `tests/writers/compara-gravadores.bash` | executa os gravadores de diagnóstico de duas versões com os mesmos dados e compara os arquivos byte a byte | `docs/conferencias-locais.md` |
 | `tests/unit/roda-unitarios.bash` | executa os testes com valor esperado: as fórmulas do acoplador comparadas com valores calculados à parte | `docs/conferencias-locais.md` |
 | `tests/bulk/compara-bulk.bash` | executa a física bulk do mediador (`calc_bulk_ncar`) de duas versões com os mesmos dados e compara todos os campos bit a bit | `docs/conferencias-locais.md` |
+| `tests/veg/confere-veg.bash` | roda o acoplador com modelos simulados, com e sem a vegetação sintética, e confere que os diagnósticos são idênticos | `docs/conferencias-locais.md` |
 
 A linha de base responde se uma alteração de código mudou o resultado; a bateria do `mede-taxa-repro.sh` responde se a configuração é reprodutível. São perguntas diferentes: uma alteração pode ser reprodutível e ainda assim mudar o resultado.
 
