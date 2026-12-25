@@ -2,11 +2,15 @@
 !! @brief Posições do acoplamento no driver e divisão dos PETs entre elas.
 !!
 !! Uma posição é um papel no acoplamento (atmosfera, mediador, oceano,
-!! gelo), ocupado por um modelo escolhido pela configuração (esm.F90). A
+!! gelo, vegetação), ocupado por um modelo escolhido pela configuração (esm.F90). A
 !! tabela POSITIONS dá, na ordem em que o driver registra os componentes:
 !!   name        nome da posição, o mesmo das linhas de layout do log
 !!   own_block   no layout split, a posição tem um bloco próprio de PETs
 !!               (o mediador fica em todos os PETs)
+!!   shares_with sem bloco próprio, a posição cujos PETs esta usa no layout
+!!               split (vazio: todos os PETs). A vegetação usa os da
+!!               atmosfera: só troca com ela, e assim o número total de
+!!               PETs não muda quando a vegetação é ligada
 !!   rest_order  quem recebe o resto da divisão automática: entre as
 !!               posições com contagem automática, a de menor número fica
 !!               com o que sobra, e as demais com a parte inteira
@@ -35,28 +39,30 @@ module driver_layout_mod
   private
 
   public :: position_t, POSITIONS, N_POSITIONS, position_index
-  public :: split_blocks, layout_split_line, layout_shared_line, idle_pets_line
+  public :: split_blocks, position_pets, layout_split_line, layout_shared_line, idle_pets_line
 
   !> Posição do acoplamento no driver.
   type :: position_t
     character(len=4) :: name
     logical          :: own_block
     integer          :: rest_order
+    character(len=4) :: shares_with
   end type position_t
 
-  integer, parameter :: N_POSITIONS = 4
+  integer, parameter :: N_POSITIONS = 5
   type(position_t), parameter :: POSITIONS(N_POSITIONS) = [  &
-    !           name   own_block  rest_order
-    position_t('ATM',  .true.,    2),                        &
-    position_t('MED',  .false.,   0),                        &
-    position_t('OCN',  .true.,    3),                        &
-    position_t('ICE',  .true.,    1) ]
+    !           name   own_block  rest_order  shares_with
+    position_t('ATM',  .true.,    2,          ''),           &
+    position_t('MED',  .false.,   0,          ''),           &
+    position_t('OCN',  .true.,    3,          ''),           &
+    position_t('ICE',  .true.,    1,          ''),           &
+    position_t('VEG',  .false.,   0,          'ATM') ]
 
 contains
 
   !> @brief Índice da posição em POSITIONS (0 se não existe).
   !!
-  !! @param[in] name  nome da posição ('ATM', 'MED', 'OCN', 'ICE')
+  !! @param[in] name  nome da posição ('ATM', 'MED', 'OCN', 'ICE', 'VEG')
   pure integer function position_index(name) result(k)
     character(len=*), intent(in) :: name
     do k = 1, N_POSITIONS
@@ -106,6 +112,28 @@ contains
     ok = all(counts >= 1 .or. .not. block) .and. sum(counts) == petCount
   end subroutine split_blocks
 
+  !> @brief PETs de uma posição no layout split: o bloco dela, o da posição de
+  !! shares_with ou todos.
+  !!
+  !! @param[in] k         posição (índice em POSITIONS)
+  !! @param[in] petCount  PETs do driver
+  !! @param[in] counts    PETs de cada posição (split_blocks)
+  pure function position_pets(k, petCount, counts) result(pets)
+    integer, intent(in)  :: k, petCount
+    integer, intent(in)  :: counts(N_POSITIONS)
+    integer, allocatable :: pets(:)
+    integer :: owner, first, i
+
+    owner = k
+    if (len_trim(POSITIONS(k)%shares_with) > 0) owner = position_index(POSITIONS(k)%shares_with)
+    if (POSITIONS(owner)%own_block) then
+      first = sum(counts(1:owner-1))
+      pets = [(i, i = first, first + counts(owner) - 1)]
+    else
+      pets = [(i, i = 0, petCount - 1)]
+    end if
+  end function position_pets
+
   !> @brief Linha do log do layout split, com a faixa de PETs de cada bloco.
   !!
   !! @param[in] exec    'CONCURRENT' ou 'SEQUENTIAL'
@@ -130,6 +158,8 @@ contains
     do k = 1, N_POSITIONS
       if (POSITIONS(k)%own_block .and. .not. active(k)) &
         msg = msg//' ('//trim(POSITIONS(k)%name)//' desativado)'
+      if (len_trim(POSITIONS(k)%shares_with) > 0 .and. active(k)) &
+        msg = msg//' '//trim(POSITIONS(k)%name)//'=PETs do '//trim(POSITIONS(k)%shares_with)
     end do
   end function layout_split_line
 

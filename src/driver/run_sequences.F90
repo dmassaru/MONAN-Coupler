@@ -18,6 +18,12 @@
 !! 'MED -> ICE' entre OCN e ICE é intencional: ela impede que os dois
 !! avancem juntos.
 !!
+!! Com a vegetação ligada (&nuopc_veg), insert_vegetation põe em volta da
+!! linha 'MPAS' de qualquer sequência a troca com ela: 'VEG -> MPAS' antes, e
+!! 'MPAS -> VEG' e 'VEG' depois. A atmosfera usa num passo o que a vegetação
+!! calculou no fim do passo anterior. Essas linhas só envolvem os PETs da
+!! atmosfera e não acrescentam ponto de encontro com o oceano e o gelo.
+!!
 !! Para experimentar outra ordem sem recompilar, a chave run_sequence_file
 !! (&nuopc_driver) dá um arquivo com a sequência no formato do NUOPC, sob o
 !! rótulo RUN_SEQUENCE_LABEL (run_sequence_from_file).
@@ -36,9 +42,10 @@ module run_sequences_mod
   public :: run_sequence_t, RUN_SEQUENCES, RUN_SEQUENCE_LINE_LEN, MAX_RUN_SEQUENCE_LINES
   public :: RUN_SEQUENCE_LABEL
   public :: run_sequence_name, run_sequence_index, run_sequence_lines, run_sequence_from_file
+  public :: insert_vegetation
 
   integer, parameter :: RUN_SEQUENCE_LINE_LEN  = 24   !< comprimento de uma linha
-  integer, parameter :: MAX_RUN_SEQUENCE_LINES = 10   !< linhas de uma sequência, no máximo
+  integer, parameter :: MAX_RUN_SEQUENCE_LINES = 13   !< linhas de uma sequência, no máximo
 
   !> Rótulo da sequência no arquivo dado por run_sequence_file.
   character(len=*), parameter :: RUN_SEQUENCE_LABEL = 'runSeq::'
@@ -144,6 +151,30 @@ contains
       start = p + 1
     end do
   end subroutine run_sequence_lines
+
+  !> @brief Acrescenta à sequência as linhas da vegetação, em volta da linha
+  !! 'MPAS'.
+  !!
+  !! @param[inout] lines  linhas da sequência (run_sequence_lines)
+  !! @param[inout] n      número de linhas; -1 se não há linha 'MPAS' ou se
+  !!                      as linhas novas não cabem
+  pure subroutine insert_vegetation(lines, n)
+    character(len=RUN_SEQUENCE_LINE_LEN), intent(inout) :: lines(MAX_RUN_SEQUENCE_LINES)
+    integer,                              intent(inout) :: n
+    integer, parameter :: N_NEW = 3
+    integer :: k
+
+    do k = 1, n
+      if (lines(k) == 'MPAS') exit
+    end do
+    if (k > n .or. n + N_NEW > MAX_RUN_SEQUENCE_LINES) then
+      n = -1
+      return
+    end if
+    lines(k+N_NEW+1:n+N_NEW) = lines(k+1:n)
+    lines(k:k+N_NEW) = [character(len=RUN_SEQUENCE_LINE_LEN) :: 'VEG -> MPAS', 'MPAS', 'MPAS -> VEG', 'VEG']
+    n = n + N_NEW
+  end subroutine insert_vegetation
 
   !> @brief Lê de um arquivo a sequência de execução, sob o rótulo
   !! RUN_SEQUENCE_LABEL, no formato do NUOPC (linhas '@<período>', os

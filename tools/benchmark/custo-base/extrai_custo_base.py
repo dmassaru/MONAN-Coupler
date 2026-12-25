@@ -43,6 +43,9 @@ Uso:
   python3 extrai_custo_base.py --bench DIR_BENCH
   python3 extrai_custo_base.py --c0 DIR_C0 --c1 DIR_C1 --steps 24
 
+Os experimentos C2 (vegetação sintética, prepara-experimentos.sh --veg) têm o
+mesmo formato de C1 e passam por este extrator; extrai_custo_veg.py os compara.
+
 Requer Python 3.7 ou mais novo (ver docs/uso-analisa-balanceamento.md, seção 3).
 """
 from __future__ import annotations
@@ -57,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-VERSAO = "0.5"
+VERSAO = "0.6"
 
 # ---------------------------------------------------------------------------
 # Perfil do ESMF
@@ -346,7 +349,9 @@ def regioes_trace(regioes: List[Regiao], prefixo: str) -> List[Dict]:
 # trabalho anterior pre(p) e fica nele t(p); o último a entrar não espera
 # ninguém, e o conector termina quando o último PET sai:
 #   transferência = máx_p [pre(p) + t(p)] - máx_p pre(p)
-#   - X-TO-MED: p nos PETs de X, pre(p) = Run de X no PET;
+#   - X-TO-MED: p nos PETs de X, pre(p) = Run de X no PET; em C2, o trabalho
+#     da atmosfera inclui a vegetação, que roda nos mesmos PETs logo depois
+#     dela (VEG e os dois conectores entre as duas);
 #   - MED-TO-X: p em todos os PETs, pre(p) = Run do MED mais os conectores
 #     MED-TO-* anteriores na sequência (ORDEM_SAIDA_MED).
 # Os tempos são somas das 24 trocas; o máximo da soma aproxima a soma dos
@@ -372,7 +377,7 @@ def grupos_de_pets(info: Dict[str, str]) -> Dict[str, range]:
         a, o, i = (int(info[k]) for k in ("atm_pet_count", "ocn_pet_count", "ice_pet_count"))
     except (KeyError, ValueError):
         return {}
-    return {"MPAS": range(0, a), "ATM": range(0, a), "OCN": range(a, a + o),
+    return {"MPAS": range(0, a), "ATM": range(0, a), "VEG": range(0, a), "OCN": range(a, a + o),
             "ICE": range(a + o, a + o + i), "MED": range(0, a + o + i)}
 
 
@@ -433,6 +438,12 @@ def _caminho_critico(comp: str, pets: range,
         anteriores = ["MED"] + list(ORDEM_SAIDA_MED[:i])
     else:
         anteriores = [origem]
+        # Vegetação de C2, na ordem de insert_vegetation (run_sequences.F90):
+        # VEG -> MPAS, MPAS, MPAS -> VEG, VEG
+        if origem in ("MPAS", "ATM"):
+            anteriores.append("VEG-TO-MPAS")
+            if comp.upper().endswith("-TO-MED"):
+                anteriores += ["MPAS-TO-VEG", "VEG"]
     pre: Dict[int, float] = {}
     soma: Dict[int, float] = {}
     for p in pets:
@@ -679,7 +690,7 @@ def le_info(bench: Optional[Path]) -> Dict[str, str]:
 
 # Chave do benchmark.info com os PETs de cada componente de C1. O mediador
 # roda em todos os PETs.
-PETS_CHAVE = {"MPAS": "atm_pet_count", "ATM": "atm_pet_count", "OCN": "ocn_pet_count",
+PETS_CHAVE = {"MPAS": "atm_pet_count", "ATM": "atm_pet_count", "VEG": "atm_pet_count", "OCN": "ocn_pet_count",
               "ICE": "ice_pet_count", "MED": "npes_c1"}
 
 
@@ -768,6 +779,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     etapas_med = regioes_trace(regioes, "MED:")
     interp = regioes_trace(regioes, "regrid:")
+    etapas_atm = regioes_trace(regioes, "ATM:")
 
     # ---- C1: balanceamento (logs ESMF)
     bal: Dict = {}
@@ -857,6 +869,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if decomp["parede_c0_s"] and decomp["parede_c1_s"]:
         decomp["sobrecusto_acoplamento_s"] = decomp["parede_c1_s"] - decomp["parede_c0_s"]
     tot = {k: bal.get(f"{k}_total_s") for k in ("atm", "ocn", "ice")}
+    # A vegetação de C2 roda nos PETs da atmosfera, depois dela
+    comp_veg = next((r for r in linhas_comp if r["comp"].upper() == "VEG"), None)
+    if comp_veg and tot["atm"]:
+        tot["atm"] += comp_veg["run_s"]
     if any(tot.values()):
         decomp["gargalo_c1"] = max((v or 0, k) for k, v in tot.items())[1]
         decomp["atm_parada_frac"] = bal.get("atm_idle_frac")
@@ -874,6 +890,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "conectores_c1": linhas_con,
         "etapas_med_c1": etapas_med,
         "interpolacoes_c1": interp,
+        "etapas_cap_atm_c1": etapas_atm,
         "balanceamento_c1": bal,
         "timers_mpas_c0": {k: v[0] for k, v in timers_c0.items()},
         "timers_mpas_c1": {k: v[0] for k, v in timers_c1.items()},
@@ -985,6 +1002,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         L.append("")
     else:
         L.append("Sem regiões 'regrid:' no perfil.\n")
+    L.append("## 6. Etapas do cap da atmosfera em C1\n")
+    if etapas_atm:
+        L.append("| Etapa | Tempo do PET mais lento (s) | Chamadas | Por chamada (s) |")
+        L.append("| --- | ---: | ---: | ---: |")
+        for e in etapas_atm:
+            L.append(f"| {e['regiao']} | {fmt(e['tempo_s'])} | {int(e['chamadas'])} | "
+                     f"{fmt(e['por_chamada_s'], 5)} |")
+        L.append("\n`ATM:import` inclui a gravação do diagnóstico monan2_import, feita pelo "
+                 "PET 0. `ATM:veg_import` vem logo depois, e nela os outros PETs esperam "
+                 "o PET 0: o tempo do PET mais lento inclui essa espera (o custo por campo "
+                 "da vegetação sai de extrai_custo_veg.py).\n")
+    else:
+        L.append("Sem regiões 'ATM:' no perfil: o binário é anterior à instrumentação do "
+                 "cap da atmosfera.\n")
     (saida / "custo_base.md").write_text("\n".join(L))
     print("\n".join(L))
     print(f"\n[saídas] {saida / 'custo_base.md'}, custo_base.json, custo_base_regioes.csv")

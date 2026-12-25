@@ -33,6 +33,7 @@ import sys
 # Configurações conferidas por tests/unit/test_cpl_map.F90, na mesma ordem:
 # o modelo de cada posição e o contorno da atmosfera (chaves de &nuopc_mode).
 # Todas precisam ser aceitas pela tabela COUPLER_MODES (conferido em gera).
+# veg: campos da vegetação sintética em cada sentido (padrão: 0, desligada).
 CHAVES = ('atm_model', 'ocn_model', 'ice_model', 'atm_boundary')
 CONFIGS = collections.OrderedDict([
     ('producao',      dict(atm_model='mpas', ocn_model='mom6', ice_model='sis2', atm_boundary='med')),
@@ -40,6 +41,8 @@ CONFIGS = collections.OrderedDict([
     ('mpas_docn',     dict(atm_model='mpas', ocn_model='docn', ice_model='none', atm_boundary='ocn')),
     ('datm_mom6',     dict(atm_model='datm', ocn_model='mom6', ice_model='none', atm_boundary='med')),
     ('datm_docn',     dict(atm_model='datm', ocn_model='docn', ice_model='none', atm_boundary='ocn')),
+    ('producao_veg',  dict(atm_model='mpas', ocn_model='mom6', ice_model='sis2', atm_boundary='med',
+                           veg=20)),
 ])
 
 # Condições de contorno da coluna when e o valor de atm_boundary de cada uma;
@@ -47,8 +50,12 @@ CONFIGS = collections.OrderedDict([
 CONTORNOS = collections.OrderedDict([('med_to_mpas', 'med'), ('ocn_to_mpas', 'ocn')])
 MODELOS = set()   # preenchido por le_mapa, a partir de COMPONENTS
 
+# Condições da vegetação sintética: ao menos NN campos naquele sentido
+CONDICAO_VEG = re.compile(r'veg_(?:in|out)_(\d\d)$')
+
 PARES = [('ATM', 'MED'), ('OCN', 'MED'), ('ICE', 'MED'),
-         ('MED', 'OCN'), ('MED', 'ICE'), ('MED', 'ATM'), ('OCN', 'ATM')]
+         ('MED', 'OCN'), ('MED', 'ICE'), ('MED', 'ATM'), ('OCN', 'ATM'),
+         ('ATM', 'VEG'), ('VEG', 'ATM')]
 
 
 class ErroMapa(Exception):
@@ -249,32 +256,40 @@ def vetores_texto(instrs):
     return v
 
 
-def tabela_fortran(instrs, tipo, nome, params, arquivo, consts=None):
+def tabela_fortran(instrs, tipo, nome, params, arquivo, consts=None, externos=None):
     """Linhas da tabela 'type(tipo), parameter[, public] :: nome(*) = [...]'.
 
     Uma passagem '(tipo(GRUPO(i), ...), i = 1, size(GRUPO))', em que GRUPO é
-    um vetor de texto do fonte (vetores_texto), vira uma linha por elemento
-    do grupo, na ordem do grupo, como o compilador a expande."""
+    um vetor de texto do fonte (vetores_texto) ou de externos (os de outro
+    fonte), vira uma linha por elemento do grupo, na ordem do grupo, como o
+    compilador a expande; outros argumentos podem ser vetores do mesmo
+    tamanho, com o mesmo índice."""
     comps = componentes(instrs, tipo, params)
-    grupos = vetores_texto(instrs)
+    grupos = dict(externos or {})
+    grupos.update(vetores_texto(instrs))
     for s in instrs:
         if re.match(r'type\s*\(\s*' + tipo + r'\s*\)\s*,\s*parameter\s*(,\s*public\s*)?::\s*'
                     + nome + r'\b', s, re.I):
             linhas = []
             for args in chamadas(s, tipo):
                 partes = divide(args)
-                valores = [None]
-                mg = re.match(r'(\w+)\s*\(\s*\w+\s*\)$', partes[0]) if partes else None
-                if mg and mg.group(1) in grupos:
-                    valores = grupos[mg.group(1)]
-                for valor0 in valores:
+                vetores = {}   # argumento -> valores do vetor que ele percorre
+                for k, a in enumerate(partes):
+                    mg = re.match(r'(\w+)\s*\(\s*\w+\s*\)$', a)
+                    if mg and mg.group(1) in grupos:
+                        vetores[k] = grupos[mg.group(1)]
+                tamanhos = {len(v) for v in vetores.values()} or {1}
+                if len(tamanhos) > 1:
+                    raise ErroMapa('{}: {}: vetores de tamanhos diferentes na passagem {}'.format(
+                        arquivo, nome, args))
+                for n in range(tamanhos.pop()):
                     linha = collections.OrderedDict((c, d) for c, _, d in comps)
                     for k, a in enumerate(partes):
                         m = re.match(r'(\w+)\s*=(?!=)\s*(.*)$', a, re.S)
                         if m and m.group(1) in linha:
                             chave, valor = m.group(1), texto(m.group(2), consts)
-                        elif k == 0 and valor0 is not None:
-                            chave, valor = comps[0][0], valor0
+                        elif k in vetores:
+                            chave, valor = comps[k][0], vetores[k][n]
                         else:
                             chave, valor = comps[k][0], texto(a, consts)
                         linha[chave] = valor
@@ -313,9 +328,11 @@ def le_mapa(raiz):
                                   parametros_inteiros(instrucoes(f.read()))['OPTIONS_LEN'])
         elif arquivo.endswith('cpl_fields.F90'):
             tabelas['_params_fields'] = params
+            tabelas['_grupos_fields'] = vetores_texto(instrs)
         for tipo, nome in itens:
             tabelas[nome] = tabela_fortran(instrs, tipo, nome, params, arquivo,
-                                           constantes_texto(instrs))
+                                           constantes_texto(instrs),
+                                           tabelas.get('_grupos_fields'))
     MODELOS.clear()
     MODELOS.update(c['model'] for c in tabelas['COMPONENTS'] if c['model'] != 'none')
     return tabelas
@@ -324,11 +341,15 @@ def le_mapa(raiz):
 def condicao(c, cfg):
     """Uma condição da coluna when na configuração cfg, com a regra de
     condition_holds (cpl_map): um modelo vale se ocupa uma posição; uma
-    condição de contorno, com o atm_boundary correspondente."""
+    condição de contorno, com o atm_boundary correspondente; uma condição da
+    vegetação, com ao menos o número de campos do seu nome."""
     if c in CONTORNOS:
         return cfg['atm_boundary'] == CONTORNOS[c]
     if c in MODELOS:
         return c in (cfg['atm_model'], cfg['ocn_model'], cfg['ice_model'])
+    m = CONDICAO_VEG.match(c)
+    if m:
+        return cfg.get('veg', 0) >= int(m.group(1))
     raise ErroMapa('condição desconhecida: ' + c)
 
 
@@ -350,6 +371,30 @@ def md_tabela(cab, linhas):
     for l in linhas:
         out.append('| ' + ' | '.join(str(x) if x != '' else ' ' for x in l) + ' |')
     return out
+
+
+def resume(linhas):
+    """Junta numa só as linhas seguidas que diferem apenas pelo número no fim
+    de um nome entre crases (`Sv_a2v_01`, `Sv_a2v_02`, ...): os campos
+    sintéticos da vegetação, iguais entre si."""
+    numerado = re.compile(r'(_)(\d\d)(?=`$)')
+
+    def chave(linha):
+        return [numerado.sub(r'\1NN', str(x)) for x in linha]
+
+    saida, i = [], 0
+    while i < len(linhas):
+        j = i + 1
+        if numerado.search(str(linhas[i][0])):
+            while j < len(linhas) and chave(linhas[j]) == chave(linhas[i]):
+                j += 1
+        if j - i > 1:
+            saida.append([a if a == b else '{} a {}'.format(a, b)
+                          for a, b in zip(linhas[i], linhas[j - 1])])
+        else:
+            saida.append(linhas[i])
+        i = j
+    return saida
 
 
 def codigo(s):
@@ -435,6 +480,9 @@ def gera(t):
         ['`med_to_mpas` / `ocn_to_mpas`',
          'contorno oceânico da atmosfera pelo mediador / direto do oceano '
          '(`atm_boundary = med` / `ocn`)'],
+        ['`veg_in_NN` / `veg_out_NN`',
+         'a vegetação sintética (`&nuopc_veg`) recebe da atmosfera / devolve a ela '
+         'ao menos NN campos (`veg_fields_in` / `veg_fields_out`)'],
     ])
     modos = t['COUPLER_MODES']
 
@@ -474,7 +522,8 @@ def gera(t):
     out += [
         '',
         '`producao` é a configuração de validação (MONAN-A, MOM6 e SIS2, contorno',
-        'pelo mediador). O driver não registra o DATM: as trocas com `datm`',
+        'pelo mediador), e `producao_veg`, a mesma com a vegetação sintética e o',
+        'número máximo de campos. O driver não registra o DATM: as trocas com `datm`',
         'descrevem o que o cap do DATM anuncia, e a conferência do mapa',
         'interrompe uma rodada com `atm_model = datm`.',
         '',
@@ -504,16 +553,16 @@ def gera(t):
             continue
         out += ['### {} para {}'.format(o, d), '']
         out += md_tabela(['Campo', 'De', 'Para', 'Método', 'Quando'],
-                         [[codigo(x['field']), codigo(x['src']), codigo(x['dst']),
-                           codigo(x['method']), quando_md(x['when'])] for x in sel])
+                         resume([[codigo(x['field']), codigo(x['src']), codigo(x['dst']),
+                                  codigo(x['method']), quando_md(x['when'])] for x in sel]))
         out.append('')
     out += ['## 3. Trocas dentro dos componentes', '',
             'Passagens entre duas malhas do mesmo componente: código próprio do cap',
             '(`cap`) ou rota do mediador.', '']
     sel = [x for x in trocas if x['via'] != 'conector']
     out += md_tabela(['Campo', 'De', 'Para', 'Meio', 'Quando'],
-                     [[codigo(x['field']), codigo(x['src']), codigo(x['dst']),
-                       codigo(x['via']), quando_md(x['when'])] for x in sel])
+                     resume([[codigo(x['field']), codigo(x['src']), codigo(x['dst']),
+                              codigo(x['via']), quando_md(x['when'])] for x in sel]))
     out += ['', '## 4. Exportações dos modelos', '',
             'Campos que cada modelo anuncia no estado de exportação, na ordem do',
             'anúncio. Um campo exportado pode não ter consumidor (o conector só leva',
@@ -527,7 +576,7 @@ def gera(t):
             and vale(x, CONFIGS[n]) for x in trocas)]
         linhas.append([codigo(e['field']), codigo(e['point']), quando_md(e['when']),
                        ', '.join('`{}`'.format(n) for n in usos) or 'nenhuma'])
-    out += md_tabela(['Campo', 'Ponto', 'Quando', 'Consumido em'], linhas)
+    out += md_tabela(['Campo', 'Ponto', 'Quando', 'Consumido em'], resume(linhas))
     out += ['', '## 5. Rotas do mediador', '',
             'Toda rota tem quatro etapas: preparar (máscara, pontos sem valor),',
             'interpolar (métodos, reserva, esquema), completar (preenchimento por',
@@ -557,9 +606,9 @@ def gera(t):
             'gravadores de diagnóstico do mediador e da exportação do MONAN-A escrevem',
             '(`cpl_field_attributes`); campo sem nome longo sai com os atributos padrão.', '']
     out += md_tabela(['Campo', 'Unidade', 'Sinal', 'Descrição', 'Nome longo', 'Nome CF'],
-                     [[codigo(c['name']), c['units'], c['sign_conv'], c['description'],
-                       c['long_name'], codigo(c['cf_name'])]
-                      for c in campos])
+                     resume([[codigo(c['name']), c['units'], c['sign_conv'], c['description'],
+                              c['long_name'], codigo(c['cf_name'])]
+                             for c in campos]))
     out.append('')
     return '\n'.join(out)
 

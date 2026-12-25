@@ -50,6 +50,9 @@
 #   supergrid   tests/supergrid/compara-supergrid.bash REV
 #   docn        tests/docn/compara-docn.bash REV (o mais demorado: compila
 #               as duas versões e roda o DOCN num driver NUOPC)
+#   veg         vegetação sintética de ponta a ponta, com os modelos
+#               simulados: física idêntica com e sem ela
+#               (tests/veg/confere-veg.bash)
 # No fim, mostra um resumo (OK, FALHOU ou PULADO) e os indicadores de
 # código limpo de REV e da árvore de trabalho (indicadores.py).
 #
@@ -70,12 +73,12 @@
 set -uo pipefail
 
 RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-TODAS="compilacao avisos literais nomes regrid esquemas gravadores bulk grade malhas completar unitarios mapa cabecalhos curtocircuito exportacao dependencias camadas cplcheck config chaves supergrid docn"
+TODAS="compilacao avisos literais nomes regrid esquemas gravadores bulk grade malhas completar unitarios mapa cabecalhos curtocircuito exportacao dependencias camadas cplcheck config chaves supergrid docn veg"
 LISTA=""
 EXIGE_INSTR=0
 SAIDA=""
 
-uso() { sed -n '2,58p' "$0"; exit 2; }
+uso() { sed -n '2,61p' "$0"; exit 2; }
 
 while getopts "it:o:h" opt; do
   case "${opt}" in
@@ -241,6 +244,7 @@ quer chaves     && executa chaves env TEST_CONFIG="${SAIDA}/config/atual/test_co
                      tests/scripts/confere-chaves-nuopc.bash "${SAIDA}/chaves"
 quer supergrid  && executa supergrid tests/supergrid/compara-supergrid.bash "${REV}" "${SAIDA}/supergrid"
 quer docn       && executa docn tests/docn/compara-docn.bash "${REV}" "${SAIDA}/docn"
+quer veg        && executa veg tests/veg/confere-veg.bash "${SAIDA}/veg"
 
 # ---------------------------------------------------------------------------
 # Resumo

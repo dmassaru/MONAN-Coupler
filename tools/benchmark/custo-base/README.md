@@ -1,9 +1,9 @@
-# Benchmark do custo base do acoplamento: C0 e C1
+# Benchmark do acoplamento: custo base (C0 e C1) e vegetação sintética (C2)
 
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.5 (25/12/2026). C0 e C1 já foram medidos na Jaci, três vezes cada (24/12/2026), e os resultados estão na seção 2.1. A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
+Versão 0.6 (25/12/2026). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), ainda não medido na Jaci, e as etapas do cap da atmosfera (seção 6 do relatório). C0 e C1 já foram medidos na Jaci, três vezes cada (24/12/2026), e os resultados estão na seção 2.1. A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
 
 ## 1. Para que serve
 
@@ -181,7 +181,7 @@ As etapas só locais (`zero_med_fluxes`, `ice_fraction_without_sis2`, `apply_nat
 | Lacuna | Por quê | Como resolver |
 | --- | --- | --- |
 | custo por campo **medido** nos conectores | o conector do NUOPC executa a lista inteira numa só operação | experimento com a lista de campos reduzida, ou aceitar a estimativa proporcional (S6) |
-| partes do cap da atmosfera (importação, binning, `inject_ocean_cells`, diagnósticos) e o custo por campo no cap | o cap é uma fase só no perfil | regiões do `coupler_trace` no cap, do mesmo modo que no mediador |
+| `inject_ocean_cells` e diagnósticos dentro do cap da atmosfera | o perfil separa a importação (`ATM:import`) da exportação (`ATM:export`), desde a 0.6, mas não o que há dentro de cada uma | regiões do `coupler_trace` nessas rotinas. O custo por campo no cap é o assunto do C2 (seção 9) |
 | campos dentro da física bulk | `compute_fluxes` calcula todos os fluxos juntos | não se separa: o custo da física é por etapa |
 | custo de memória | o `resources_used.mem` do PBS não é confiável na Jaci (C0 aparece com 4096 kb) | rodada à parte com `/usr/bin/time -v` em cada processo, seção 11.2 do roteiro de execução na Jaci |
 
@@ -265,7 +265,89 @@ O custo por campo divide a transferência pelo número de trocas e de campos do 
 | `roda-c1-perfil.sh` | roda C1 pelo `run_esmApp.jaci`, com o perfil do ESMF |
 | `shim/qsub` | insere o perfil no `.pbs` antes do `qsub` verdadeiro |
 | `extrai_custo_base.py` | lê C0 e C1 e escreve o relatório |
+| `extrai_custo_veg.py` | compara os experimentos C2 entre si e com C1 |
 
 ## 8. Documentos relacionados
 
 `docs/uso-analisa-balanceamento.md`, para o tempo por componente e o gargalo. `docs/uso-plan-layout.md`, para a topologia de nós. `tools/atmos/roda-repro-mpas-standalone.sh`, para compilar e conferir o `atmosphere_model` autônomo. `docs/arquitetura-acoplamento.md`, seção 5, para onde um componente de vegetação entraria.
+
+## 9. Experimento C2: vegetação sintética
+
+### 9.1 O que é
+
+O modelo de dinâmica de vegetação ainda não está definido. O C2 mede o custo de acoplá-lo com um componente artificial, `VEG` (`src/caps/veg/`), ligado pelo grupo `&nuopc_veg` do `nuopc.input`. Ele não simula vegetação. Em cada troca:
+
+```
+ PETs 0..127:  MED→MPAS │ MPAS: importa n_volta campos, integra, exporta n_ida campos │ MPAS→VEG │ VEG: carga │ VEG→MPAS │ MPAS→MED │ MED
+```
+
+- a atmosfera exporta `veg_fields_in` campos pela rotina de média em caixas de 1° que usa nos campos reais;
+- o componente gasta `veg_load` iterações de cálculo por célula e devolve `veg_fields_out` campos, cópias dos que recebeu;
+- na troca seguinte, a atmosfera importa esses campos pelo caminho dos campos reais (reunião no PET 0, difusão e interpolação para as células) e os **descarta**. A física não os vê, e os resultados não mudam.
+
+O componente roda nos PETs da atmosfera, logo depois dela, como rodaria um modelo de superfície. O número total de PETs continua 152.
+
+| Pergunta | Como o C2 responde |
+| --- | --- |
+| Quanto custa acrescentar o componente? | tabela 1 de `custo_veg.md`: cap, conectores e carga, em separado |
+| O custo do cap cresce em proporção ao número de campos? | tabela 2: reta T(n) = a + b·n ajustada a 1, 6, 12 e 20 campos. Proporcional se *a* é desprezível diante de *b·n* |
+| O que muda quando o oceano deixa de ser o mais lento? | tabela 3: com a carga, ATM + VEG passa do oceano, e o custo que ficava escondido na espera aparece no tempo total |
+
+**O que o C2 não responde:** o custo da física de um modelo real, o efeito científico da vegetação e o custo de levá-la para dentro do MONAN-A.
+
+### 9.2 Matriz de experimentos
+
+| Nome | Ida:volta:carga | `dt_coupling` (s) | Para quê |
+| --- | --- | ---: | --- |
+| `c1-3600`, `c1-600` | sem vegetação | 3600 e 600 | referência com o binário novo |
+| `v1`, `v6`, `v12`, `v20` | 1:1:0, 6:6:0, 12:12:0, 20:20:0 | 3600 | a reta do custo por campo |
+| `v6-600`, `v20-600` | 6:6:0, 20:20:0 | 600 | custo com troca frequente |
+| `v6-carga`, `v20-carga` | 6:6:700000, 20:20:700000 | 3600 | ATM + VEG mais lento que o oceano |
+
+São 10 rodadas de cerca de 3 minutos de job. A carga de 700 000 iterações é uma **estimativa**: a 5,8 ns por iteração (medidos num processador de nuvem, com verificação de limites) e 506 células por PET (64 800 ÷ 128), são cerca de 2 s por troca e 49 s por dia, contra os 30 s que faltam à atmosfera para alcançar o oceano (83 e 113 s). O valor real na Jaci sai da região `VEG:load` da primeira rodada com carga. Se ATM + VEG continuar mais rápido que o OCN na tabela 3, aumente a carga na mesma proporção.
+
+### 9.3 Como rodar
+
+Os comandos supõem o `bench.env` do roteiro (`REF`, `COUPLER_ROOT`, `B`, `BENCH`) e a base limpa `$REF/exp/bench-base`. Montagem, no nó de login:
+
+```bash
+source bench.env
+P="bash $B/prepara-experimentos.sh --base $REF/exp/bench-base --sem-c0"
+C2=$BENCH/c2; mkdir -p $C2
+$P --dest $C2/c1-3600
+$P --dest $C2/c1-600   --dt-coupling 600
+$P --dest $C2/v1       --veg 1:1:0
+$P --dest $C2/v6       --veg 6:6:0
+$P --dest $C2/v12      --veg 12:12:0
+$P --dest $C2/v20      --veg 20:20:0
+$P --dest $C2/v6-600   --veg 6:6:0   --dt-coupling 600
+$P --dest $C2/v20-600  --veg 20:20:0 --dt-coupling 600
+$P --dest $C2/v6-carga  --veg 6:6:700000
+$P --dest $C2/v20-carga --veg 20:20:700000
+```
+
+Execução, uma rodada de cada vez (dentro de uma sessão `tmux`):
+
+```bash
+for e in c1-3600 v1 v6 v12 v20 c1-600 v6-600 v20-600 v6-carga v20-carga; do
+  ( cd $C2/$e/C1 && bash $B/roda-c1-perfil.sh -n 152 -w 01:00:00 > roda-c1.out 2>&1 ) || { echo "parou em $e"; break; }
+done
+```
+
+Extração:
+
+```bash
+module load cray-python
+for e in $C2/*/; do python3 $B/extrai_custo_base.py --bench ${e%/} > ${e}extrai.out 2>&1 || echo "falhou: $e"; done
+python3 $B/extrai_custo_veg.py --ref $C2/c1-3600 --ref $C2/c1-600 --saida $C2 $C2/v*/
+```
+
+O resultado fica em `$C2/custo_veg.md` e `$C2/custo_veg.json`.
+
+### 9.4 Como ler, e os limites
+
+- `ATM:veg_import` vem logo depois da importação real, em que o PET 0 grava o diagnóstico `monan2_import`; os outros PETs esperam por ele dentro da região da vegetação. Por isso, o relatório usa ali o PET mais rápido. Na exportação, usa o mais lento.
+- Uma diferença C2 − C1 menor que a variação entre repetições de C1 (2,8 s em 24/12/2026) não quer dizer nada. As tabelas 1 e 2 vêm das regiões do perfil e não sofrem disso.
+- O `analisa_balanceamento_pets.py` não conhece o `VEG`: o tempo ocioso que ele mostra para a atmosfera inclui a vegetação. O `custo_base.md` do C2 já a soma à atmosfera ao dizer quem é o mais lento.
+- A vegetação sintética fica na grade regular de 1° do cap da atmosfera. Um modelo real na malha do MPAS dispensaria a média em caixas, e o custo do cap seria outro.
+- Tudo foi testado fora da Jaci com o MPAS, o MOM6 e o SIS2 simulados (`tests/veg/confere-veg.bash`), numa grade e num número de PETs pequenos. Os tempos dessas rodadas não servem de estimativa para a Jaci.

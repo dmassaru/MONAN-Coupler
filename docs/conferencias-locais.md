@@ -14,7 +14,7 @@ export MPIRUN="mpirun.openmpi --allow-run-as-root --oversubscribe"   # Open MPI 
 tools/dev/confere-tudo.bash HEAD          # antes do commit; depois dele, HEAD~1
 ```
 
-Leva cerca de onze minutos e termina com um resumo (OK, FALHOU ou PULADO por conferência) e as tabelas de indicadores. Logs em `build-local/confere/logs/`. Opções: `-i` exige instruções idênticas (etapas que só mudam comentários); `-t lista` roda só algumas conferências (ex.: `-t compilacao,literais`); `-o dir` troca o diretório de trabalho. `MPIRUN`, `NP` e `FC` são repassadas aos testes.
+Leva cerca de treze minutos e termina com um resumo (OK, FALHOU ou PULADO por conferência) e as tabelas de indicadores. Logs em `build-local/confere/logs/`. Opções: `-i` exige instruções idênticas (etapas que só mudam comentários); `-t lista` roda só algumas conferências (ex.: `-t compilacao,literais`); `-o dir` troca o diretório de trabalho. `MPIRUN`, `NP` e `FC` são repassadas aos testes.
 
 | Conferência | Ferramenta | Falha quando |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ Leva cerca de onze minutos e termina com um resumo (OK, FALHOU ou PULADO por con
 | `chaves` | `tests/scripts/confere-chaves-nuopc.bash` | um script que lê o `nuopc.input` tem erro de sintaxe ou lê uma chave antiga diretamente; as funções de `tools/coupler/chaves_nuopc.bash` param em modo estrito (`set -euo pipefail`) ou escolhem outro modelo que o esperado num dos arquivos de teste (chaves antigas, novas, mistas, vazio, ausente, maiúsculas); `nuopc_troca_modelo` gera uma variante errada; ou, com o `test_config` da conferência `config`, os scripts e `config_read` escolhem modelos diferentes |
 | `supergrid` | `tests/supergrid/compara-supergrid.bash REV` | a leitura do supergrid do MOM6 muda |
 | `docn` | `tests/docn/compara-docn.bash REV` | o oceano de dados exporta campos, carimbos ou mensagens diferentes, ou, com o arquivo de SST ausente, a falha não chega a todos os PETs |
+| `veg` | `tests/veg/confere-veg.bash` | com o driver, o mediador, o cap da atmosfera e o da vegetação sintética de verdade, e o MPAS, o MOM6 e o SIS2 simulados, um arquivo de diagnóstico muda ao ligar a vegetação; um valor devolvido não é o enviado; o número de trocas não é o esperado; falta uma região no perfil; ou uma configuração inválida é aceita. A atmosfera simulada responde ao contorno que recebe, para que uma contaminação apareça nos arquivos |
 
 Os testes que compilam `REV` com o programa de teste de hoje (`malhas`, `completar`, `docn`) traduzem antes a cópia de `REV` para os nomes atuais (`renomeia-identificadores.py traduz`), aplicando as tabelas de `tools/dev/nomes/` que `REV` ainda não tinha.
 

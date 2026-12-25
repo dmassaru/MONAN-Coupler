@@ -10,6 +10,7 @@
 !!   MED   mediador: fluxos ar-mar por fórmulas bulk NCAR
 !!   OCN   oceano: MOM6 dinâmico, ou DOCN (SST lida de arquivo OISST)
 !!   ICE   gelo marinho SIS2 (opcional: ice_model=sis2 ou none)
+!!   VEG   vegetação sintética, para medir custo (opcional: &nuopc_veg)
 !! Os modelos que podem ocupar cada posição são registrados uma vez, com a
 !! rotina SetServices e os atributos de cada um (register_models); o driver
 !! percorre as posições de POSITIONS (driver_layout.F90), na ordem, e
@@ -18,7 +19,8 @@
 !!
 !! Dois eixos independentes definem a execução:
 !!   pet_layout    (espaço)  shared: todos em todos os PETs;
-!!                           split: blocos disjuntos ATM | OCN | ICE, MED em todos.
+!!                           split: blocos disjuntos ATM | OCN | ICE, MED em todos,
+!!                           VEG nos PETs do ATM.
 !!   coupling_mode (tempo)   sequential: um componente depois do outro;
 !!                           concurrent: ATM, OCN e ICE avançam ao mesmo tempo,
 !!                           com defasagem de um passo nos dados trocados.
@@ -47,21 +49,23 @@ module ESM_MONAN
   use MOM_cap_MONAN_mod,  only : OCN_SetServices  => SetServices
   use DOCN_cap_mod,       only : DOCN_SetServices => SetServices
   use sis_cap_MONAN_mod,  only : ICE_SetServices  => SetServices
+  use veg_synthetic_cap_mod, only : VEG_SetServices => SetServices
   use coupler_config_mod, only : cfg_ocn_model, cfg_ice_model,          &
                                  cfg_atm_boundary, cfg_seq_repro,       &
                                  COMPONENTS,                            &
                                  cfg_coupling_mode, cfg_pet_layout,     &
                                  cfg_atm_pet_count, cfg_ocn_pet_count,  &
                                  cfg_ice_pet_count, cpl_current_config, &
-                                 cfg_run_sequence_file
+                                 cfg_run_sequence_file, cfg_veg
+  use veg_config_mod,     only : veg_config_is_active
   use coupler_utils_mod,  only : ChkErr, int_to_str
   use coupler_log_mod,    only : COMP_DRV, log_error, log_info
   use cpl_check_mod,      only : cpl_check_coupling, cpl_write_methods, cpl_nuopc_dictionary
-  use driver_layout_mod,  only : POSITIONS, N_POSITIONS, position_index, split_blocks, &
+  use driver_layout_mod,  only : POSITIONS, N_POSITIONS, position_index, split_blocks, position_pets, &
                                  layout_split_line, layout_shared_line, idle_pets_line
   use run_sequences_mod,  only : RUN_SEQUENCES, RUN_SEQUENCE_LINE_LEN, MAX_RUN_SEQUENCE_LINES, &
                                  RUN_SEQUENCE_LABEL, run_sequence_name, run_sequence_index,     &
-                                 run_sequence_lines, run_sequence_from_file
+                                 run_sequence_lines, run_sequence_from_file, insert_vegetation
   use cpl_map_mod,        only : cpl_driver_connectors, &
                                  CONNECTOR_SRC, CONNECTOR_DST, N_CONNECTORS, EXCHANGES
 
@@ -115,8 +119,8 @@ contains
   !> @brief Registra os modelos que podem ocupar cada posição (models), um por
   !! chamada a register_model. O rótulo, nome do componente no driver, na
   !! sequência de execução, no registro e no relatório de acoplamento, vem da
-  !! tabela COMPONENTS (coupler_config); o do mediador, que não é escolhido
-  !! pela configuração, é dado aqui.
+  !! tabela COMPONENTS (coupler_config); o do mediador e o da vegetação
+  !! sintética, que não estão nela, são dados aqui.
   subroutine register_models()
     n_models = 0
     call register_model('ATM', 'mpas', MPAS_SetServices)
@@ -130,6 +134,10 @@ contains
                         'OCN = DOCN OISST (use_docn=T)')
     call register_model('ICE', 'sis2', ICE_SetServices,  .false., &
                         'componente ICE (SIS2) registrado')
+    ! A vegetação avança depois da atmosfera e recebe campos já carimbados com
+    ! o fim do passo, à frente do seu relógio.
+    call register_model('VEG', 'synth', VEG_SetServices, .false., &
+                        'componente VEG (vegetacao sintetica) registrado', label='VEG')
   end subroutine register_models
 
   !> @brief Acrescenta um modelo à tabela models.
@@ -168,7 +176,7 @@ contains
   end subroutine register_model
 
   !> @brief Modelo escolhido para a posição pela configuração (cfg_ocn_model,
-  !! cfg_ice_model; 'none': posição vazia). A atmosfera é sempre o MONAN-A:
+  !! cfg_ice_model, cfg_veg; 'none': posição vazia). A atmosfera é sempre o MONAN-A:
   !! o driver não registra o DATM.
   !!
   !! @param[in] position  nome da posição (POSITIONS)
@@ -185,6 +193,8 @@ contains
       name = cfg_ocn_model
     case ('ICE')
       name = cfg_ice_model
+    case ('VEG')
+      name = cfg_veg%model
     case default
       name = 'none'
     end select
@@ -223,7 +233,7 @@ contains
   !> @brief Rótulo no driver do componente da posição (o do primeiro modelo
   !! registrado para ela; os modelos de uma mesma posição têm o mesmo rótulo).
   !!
-  !! @param[in] position  nome da posição ('ATM', 'MED', 'OCN', 'ICE')
+  !! @param[in] position  nome da posição ('ATM', 'MED', 'OCN', 'ICE', 'VEG')
   function position_label(position) result(label)
     character(len=*), intent(in) :: position
     character(len=4) :: label
@@ -243,14 +253,15 @@ contains
   !! Em cada posição de POSITIONS, na ordem, registra o modelo escolhido pela
   !! configuração (chosen_model), com os atributos da tabela models. No
   !! layout split, as posições com bloco próprio recebem PETs disjuntos
-  !! (split_blocks, em driver_layout); o mediador fica em todos os PETs.
+  !! (split_blocks, em driver_layout), o mediador fica em todos os PETs e a
+  !! vegetação, nos da atmosfera (position_pets).
   subroutine SetModelServices(driver, rc)
     type(ESMF_GridComp)  :: driver
     integer, intent(out) :: rc
 
     type(ESMF_GridComp)  :: comp
     type(ESMF_Clock)     :: driverClock
-    integer              :: petCount, i, k, m, first
+    integer              :: petCount, i, k, m
     integer              :: chosen(N_POSITIONS), requested(N_POSITIONS), counts(N_POSITIONS)
     logical              :: active(N_POSITIONS), split, ok
     integer, allocatable :: allPets(:), pets(:)
@@ -294,19 +305,17 @@ contains
       ! quantos ajuda a interpretar o consumo de fila (nós x tempo de parede).
       if (exec == 'SEQUENTIAL') call log_info(COMP_DRV, idle_pets_line(petCount, counts, active))
     else
-      labels = [character(len=4) :: (models(chosen(k))%label, k = 1, N_POSITIONS)]
+      labels = [character(len=4) :: (models(max(chosen(k), 1))%label, k = 1, N_POSITIONS)]
       labels = pack(labels, active)
       call log_info(COMP_DRV, layout_shared_line(exec, labels))
     end if
 
     ! Componentes, na ordem das posições
-    first = 0
     do k = 1, N_POSITIONS
       if (.not. active(k)) cycle
       m = chosen(k)
-      if (split .and. POSITIONS(k)%own_block) then
-        pets = allPets(first+1:first+counts(k))
-        first = first + counts(k)
+      if (split) then
+        pets = position_pets(k, petCount, counts)
       else
         pets = allPets
       end if
@@ -440,9 +449,11 @@ contains
     character(len=*), parameter :: OPT_SRC   = ':srcTermProcessing=0'
     character(len=512), allocatable :: cplList(:)
     type(ESMF_CplComp),     pointer :: connectors(:)
+    character(len=4) :: labels(N_POSITIONS)
     integer :: i, j, n, n_order, n_src, n_full, n_method, n_full_method
 
     rc = ESMF_SUCCESS
+    labels = [(position_label(POSITIONS(i)%name), i = 1, N_POSITIONS)]
     n_order = 0; n_src = 0; n_full = 0
     nullify(connectors)
 
@@ -471,16 +482,12 @@ contains
       int_to_str(n_order)//' entrada(s), srcTermProcessing=0 em '//int_to_str(n_src)// &
       ' entrada(s)')
 
-    call cpl_write_methods(driver,                                                   &
-      [position_label('ATM'), position_label('MED'), position_label('OCN'), position_label('ICE')],             &
-      [character(len=4) :: 'ATM', 'MED', 'OCN', 'ICE'], n_method, n_full_method, rc)
+    call cpl_write_methods(driver, labels, POSITIONS%name, n_method, n_full_method, rc)
     if (ChkErr(rc, __LINE__, __FILE__)) return
     call log_info(COMP_DRV, 'metodo dos conectores pelo mapa: remapmethod em '// &
       int_to_str(n_method)//' entrada(s)')
 
-    call cpl_check_coupling(driver, cpl_current_config(),                            &
-      [position_label('ATM'), position_label('MED'), position_label('OCN'), position_label('ICE')],             &
-      [character(len=4) :: 'ATM', 'MED', 'OCN', 'ICE'], rc)
+    call cpl_check_coupling(driver, cpl_current_config(), labels, POSITIONS%name, rc)
     if (ChkErr(rc, __LINE__, __FILE__)) return
 
     if (n_full > 0) then
@@ -526,7 +533,9 @@ contains
   !!   sequential  MOM6       não    -           seq_mom6
   !!   sequential  DOCN       -      -           seq_docn
   !! ("MOM6" aqui significa atm_boundary=med). Com a chave
-  !! run_sequence_file, vem do arquivo dado (run_sequence_from_file).
+  !! run_sequence_file, vem do arquivo dado (run_sequence_from_file), que
+  !! precisa trazer também as linhas da vegetação, se ela estiver ligada; sem
+  !! a chave, insert_vegetation as acrescenta.
   subroutine SetRunSequence(driver, rc)
     type(ESMF_GridComp)  :: driver
     integer, intent(out) :: rc
@@ -567,6 +576,10 @@ contains
                                                med_to_mpas, ice, cfg_seq_repro))
       call run_sequence_lines(RUN_SEQUENCES(k)%text, steps, n)
       title = trim(RUN_SEQUENCES(k)%title)
+      if (veg_config_is_active(cfg_veg)) then
+        call insert_vegetation(steps, n)
+        title = title//' + VEG'
+      end if
 
       ! As linhas vão para uma variável antes da chamada: passado direto como
       ! argumento, um construtor [character(len=...) :: ...] tem o comprimento

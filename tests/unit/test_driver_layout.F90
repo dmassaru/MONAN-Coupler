@@ -14,12 +14,16 @@
 !! inteira de um resto negativo arredonda de outro modo; a divisão é
 !! recusada do mesmo jeito.
 !!
+!! Com a vegetação ligada (posição VEG, sem bloco próprio), a divisão tem de
+!! ser a mesma, com a linha SPLIT acrescida de ' VEG=PETs do ATM', e
+!! position_pets tem de dar à vegetação os PETs da atmosfera.
+!!
 !! Saída: uma linha PASSOU/FALHOU por grupo de casos e, no fim, "TODOS OS
 !! TESTES PASSARAM" ou o número de falhas; termina com código 1 se algum
 !! falhar.
 program test_driver_layout
   use coupler_utils_mod, only : int_to_str
-  use driver_layout_mod, only : POSITIONS, N_POSITIONS, position_index, split_blocks, &
+  use driver_layout_mod, only : POSITIONS, N_POSITIONS, position_index, split_blocks, position_pets, &
                                 layout_split_line, layout_shared_line, idle_pets_line
   implicit none
 
@@ -29,12 +33,16 @@ program test_driver_layout
   integer :: nAtm, nOcn, nIce, counts(N_POSITIONS), requested(N_POSITIONS)
   logical :: use_ice, ok_old, ok_new, active(N_POSITIONS)
   character(len=10) :: exec
-  integer :: k_atm, k_med, k_ocn, k_ice
+  integer :: k_atm, k_med, k_ocn, k_ice, k_veg
+  integer :: counts_veg(N_POSITIONS), ndiff_veg, ndiff_pets
+  logical :: ok_veg, active_veg(N_POSITIONS)
 
   nfailures = 0
   ncases = 0; ndiff_counts = 0; ndiff_lines = 0; ndiff_ok = 0; ninvalid = 0
+  ndiff_veg = 0; ndiff_pets = 0
   k_atm = position_index('ATM'); k_med = position_index('MED')
   k_ocn = position_index('OCN'); k_ice = position_index('ICE')
+  k_veg = position_index('VEG')
 
   do p = 1, 200
     do ice_flag = 0, 1
@@ -47,7 +55,12 @@ program test_driver_layout
             requested(k_atm) = FIXED(ia); requested(k_ocn) = FIXED(io); requested(k_ice) = FIXED(ii)
             active = .true.
             active(k_ice) = use_ice
+            active(k_veg) = .false.
             call split_blocks(p, requested, active, counts, ok_new)
+            active_veg = active
+            active_veg(k_veg) = .true.
+            call split_blocks(p, requested, active_veg, counts_veg, ok_veg)
+            if ((ok_veg .neqv. ok_new) .or. any(counts_veg /= counts)) ndiff_veg = ndiff_veg + 1
             ncases = ncases + 1
             if (ok_old .neqv. ok_new) ndiff_ok = ndiff_ok + 1
             if (.not. ok_old) ninvalid = ninvalid + 1
@@ -59,6 +72,7 @@ program test_driver_layout
                 counts(k_ice), ok_new
             end if
             if (.not. ok_old) cycle
+            if (.not. pets_ok(p, counts)) ndiff_pets = ndiff_pets + 1
             do ie = 1, 2
               exec = merge('CONCURRENT', 'SEQUENTIAL', ie == 1)
               if (layout_split_line(trim(exec), counts, active) /= &
@@ -66,6 +80,8 @@ program test_driver_layout
                 ndiff_lines = ndiff_lines + 1
                 if (ndiff_lines <= 5) write(*,'(2A)') '  linha: ', layout_split_line(trim(exec), counts, active)
               end if
+              if (layout_split_line(trim(exec), counts, active_veg) /= &
+                  layout_split_line(trim(exec), counts, active)//' VEG=PETs do ATM') ndiff_veg = ndiff_veg + 1
               if (ie == 2) then
                 if (idle_pets_line(p, counts, active) /= old_idle_line(p, nAtm, nOcn, nIce, use_ice)) then
                   ndiff_lines = ndiff_lines + 1
@@ -84,15 +100,18 @@ program test_driver_layout
                ' casos validos', ndiff_counts == 0)
   call outcome('linhas SPLIT e de PETs parados iguais as de log_layout', ndiff_lines == 0)
 
+  call outcome('com a vegetacao, a mesma divisao e a linha SPLIT com VEG=PETs do ATM', ndiff_veg == 0)
+  call outcome('PETs de cada posicao: blocos seguidos, MED em todos, VEG nos do ATM', ndiff_pets == 0)
+
   call outcome('linha SHARED com gelo', layout_shared_line('CONCURRENT', &
     [character(len=4) :: 'MPAS', 'MED', 'OCN', 'ICE']) == &
     'layout SHARED (execucao CONCURRENT): MPAS, MED, OCN e ICE em todos os PETs')
   call outcome('linha SHARED sem gelo', layout_shared_line('SEQUENTIAL', &
     [character(len=4) :: 'MPAS', 'MED', 'OCN']) == &
     'layout SHARED (execucao SEQUENTIAL): MPAS, MED e OCN em todos os PETs')
-  call outcome('posicoes na ordem de registro de antes (ATM, MED, OCN, ICE)', &
-    k_atm == 1 .and. k_med == 2 .and. k_ocn == 3 .and. k_ice == 4 .and. &
-    .not. POSITIONS(k_med)%own_block)
+  call outcome('posicoes na ordem de registro de antes (ATM, MED, OCN, ICE) e VEG no fim', &
+    k_atm == 1 .and. k_med == 2 .and. k_ocn == 3 .and. k_ice == 4 .and. k_veg == 5 .and.  &
+    .not. POSITIONS(k_med)%own_block .and. .not. POSITIONS(k_veg)%own_block)
 
   if (nfailures == 0) then
     write(*,'(A)') 'TODOS OS TESTES PASSARAM'
@@ -102,6 +121,28 @@ program test_driver_layout
   end if
 
 contains
+
+  !> @brief position_pets dá o bloco de cada posição, na ordem, todos os PETs
+  !! ao mediador e os da atmosfera à vegetação.
+  logical function pets_ok(petCount, counts) result(ok)
+    integer, intent(in) :: petCount, counts(N_POSITIONS)
+    integer :: i
+
+    ok = same(position_pets(k_atm, petCount, counts), [(i, i = 0, counts(k_atm) - 1)]) .and. &
+         same(position_pets(k_ocn, petCount, counts),                                         &
+              [(i, i = counts(k_atm), counts(k_atm) + counts(k_ocn) - 1)]) .and.              &
+         same(position_pets(k_ice, petCount, counts),                                         &
+              [(i, i = counts(k_atm) + counts(k_ocn), petCount - 1)]) .and.                   &
+         same(position_pets(k_med, petCount, counts), [(i, i = 0, petCount - 1)]) .and.       &
+         same(position_pets(k_veg, petCount, counts), position_pets(k_atm, petCount, counts))
+  end function pets_ok
+
+  !> @brief Duas listas de PETs iguais.
+  logical function same(a, b)
+    integer, intent(in) :: a(:), b(:)
+    same = size(a) == size(b)
+    if (same) same = all(a == b)
+  end function same
 
   !> @brief Cópia da regra de split_pets (esm.F90) de antes da R-FASE13-26,
   !! sem o registro do erro: ok falso onde ela devolvia ESMF_FAILURE.

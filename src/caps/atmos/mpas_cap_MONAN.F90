@@ -4,7 +4,9 @@
 !! Protocolo NUOPC completo via NUOPC_CompDerive (InitializeAdvertise,
 !! InitializeRealize, DataInitialize, ModelAdvance, ModelFinalize). O
 !! cap exporta a forçante atmosférica do MONAN-A ao mediador e importa dele
-!! a superfície do oceano e do gelo (POINT_ATM, abaixo). A tradução entre
+!! a superfície do oceano e do gelo (POINT_ATM, abaixo); com a vegetação
+!! sintética ligada (&nuopc_veg), troca também com ela
+!! (mpas_veg_exchange.F90). A tradução entre
 !! o MPAS-A e o ESMF fica no adaptador (mpas_adapter.F90), e os
 !! diagnósticos NetCDF em mpas_cap_netcdf.F90 e mpas_import_diag.F90.
 !!
@@ -39,6 +41,7 @@ module mpas_cap_MONAN_mod
                                     mpas_export,         &
                                     mpas_create_grid,    &
                                     state_diagnose
+  use mpas_veg_exchange_mod, only : mpas_veg_export, mpas_veg_import
 
   use mpas_cap_netcdf_mod,  only : export_write_netcdf, &
                                     mpas_diag_export_t,  &
@@ -53,13 +56,15 @@ module mpas_cap_MONAN_mod
                                     cfg_output_dir, cfg_grid_res_deg, &
                                     cfg_sst_default,                  &
                                     cfg_ice_fraction_default,         &
-                                    cfg_zorl_default, cpl_current_config
+                                    cfg_zorl_default, cpl_current_config, cfg_veg
+  use veg_config_mod,      only : veg_exchange_due
+  use coupler_trace_mod,   only : trace_enter, trace_exit
 
   use coupler_utils_mod,   only : ChkErr, int_to_str
   use coupler_log_mod,     only : COMP_ATM, log_error, log_info
   use cap_common_mod,      only : cap_initialize_p0, cap_realize_fields, cap_advertise, &
                                   ADVERTISE_DEFAULT
-  use cpl_fields_mod,      only : CPL_NAME_LEN
+  use cpl_fields_mod,      only : CPL_NAME_LEN, cpl_is_synthetic_field
   use cpl_map_mod,         only : cpl_arrivals, cpl_exports
 
   implicit none
@@ -117,7 +122,8 @@ module mpas_cap_MONAN_mod
   ! Sx_omask), e a exportação, os 13 campos *_mpas de EXPORTS
   ! (cpl_exports), a forçante nativa do MONAN-A. O cap anuncia sempre as
   ! mesmas listas: não consulta chaves de &nuopc_mode. O valor inicial de
-  ! cada campo importado está em initial_import_value.
+  ! cada campo importado está em initial_import_value. Com a vegetação
+  ! ligada, vêm depois deles os campos sintéticos de &nuopc_veg.
   character(len=*), parameter :: POINT_ATM = 'ATM@atm_cap'
 
   character(len=*), parameter :: u_FILE_u = __FILE__
@@ -334,6 +340,10 @@ contains
     end if
     call mpas_export(st%diag_export, st%atm_public, exportState, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    if (veg_exchange_due(cfg_veg, 0)) then
+      call mpas_veg_export(st%atm_public, cfg_veg%fields_in, exportState, rc)
+      if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    end if
     call NUOPC_CompAttributeSet(gcomp, &
          name='InitializeDataProgress', value='true', rc=rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
@@ -381,10 +391,14 @@ contains
     ! usar nCellsSolve (células próprias sem halos) em vez de nCells.
     ! nCells inclui células halo de PETs vizinhos, que podem conter valores não
     ! inicializados ou de outra região geográfica, corrompendo os campos importados.
+    call trace_enter(COMP_ATM//':import')
     call mpas_import(st%diag_clock, importState, st%atm_bnd, &
          merge(st%atm_public%nCellsSolve, st%atm_public%nCells, &
                st%atm_public%nCellsSolve > 0), rc, &
          st%atm_public%lonCell, st%atm_public%latCell)
+    call trace_exit(COMP_ATM//':import')
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    call import_vegetation(st, importState, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
     if (cfg_write_diag) then
       call state_diagnose(importState, 'importState@Advance', rc)
@@ -396,7 +410,11 @@ contains
            line=__LINE__, file=u_FILE_u, rcToReturn=rc)
       return
     end if
+    call trace_enter(COMP_ATM//':export')
     call mpas_export(st%diag_export, st%atm_public, exportState, rc)
+    call trace_exit(COMP_ATM//':export')
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    call export_vegetation(st, exportState, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
     if (cfg_write_diag) then
       call state_diagnose(exportState, 'exportState@Advance', rc)
@@ -416,6 +434,40 @@ contains
     end if
     call log_info(COMP_ATM, 'ModelAdvance concluido')
   end subroutine ModelAdvance
+
+  !> @brief Recebe os campos da vegetação sintética, se o início do passo é
+  !! instante de troca com ela.
+  !! @param[in]  st           estado interno do cap
+  !! @param[in]  importState  estado de importação
+  !! @param[out] rc           código de retorno
+  subroutine import_vegetation(st, importState, rc)
+    type(mpas_cap_state_t), intent(in)  :: st
+    type(ESMF_State),       intent(in)  :: importState
+    integer,                intent(out) :: rc
+
+    rc = ESMF_SUCCESS
+    if (.not. veg_exchange_due(cfg_veg, (st%step_count - 1)*cfg_dt_coupling)) return
+    call trace_enter(COMP_ATM//':veg_import')
+    call mpas_veg_import(importState, cfg_veg%fields_out, st%atm_public, rc)
+    call trace_exit(COMP_ATM//':veg_import')
+  end subroutine import_vegetation
+
+  !> @brief Exporta os campos da vegetação sintética, se o fim do passo é
+  !! instante de troca com ela.
+  !! @param[in]    st           estado interno do cap
+  !! @param[inout] exportState  estado de exportação
+  !! @param[out]   rc           código de retorno
+  subroutine export_vegetation(st, exportState, rc)
+    type(mpas_cap_state_t), intent(in)    :: st
+    type(ESMF_State),       intent(inout) :: exportState
+    integer,                intent(out)   :: rc
+
+    rc = ESMF_SUCCESS
+    if (.not. veg_exchange_due(cfg_veg, st%step_count*cfg_dt_coupling)) return
+    call trace_enter(COMP_ATM//':veg_export')
+    call mpas_veg_export(st%atm_public, cfg_veg%fields_in, exportState, rc)
+    call trace_exit(COMP_ATM//':veg_export')
+  end subroutine export_vegetation
 
   !> @brief Recupera o estado interno do cap, criado em InitializeRealize.
   !! @param[inout] gcomp  componente do cap
@@ -625,6 +677,7 @@ contains
   !!   Sf_albedo o mesmo valor de água aberta usado em mpas_adapter.F90 e
   !!             mpas_atm_setup.F90 (ALB_OCEAN_DEFAULT)
   !!   Sx_omask  1, tudo oceano
+  !!   campos sintéticos da vegetação: 0
   subroutine initial_import_value(name, init_val, known)
     character(len=*),   intent(in)  :: name
     real(ESMF_KIND_R8), intent(out) :: init_val
@@ -646,7 +699,7 @@ contains
       init_val = 1.0_ESMF_KIND_R8
     case default
       init_val = 0.0_ESMF_KIND_R8
-      known = .false.
+      known = cpl_is_synthetic_field(name)
     end select
   end subroutine initial_import_value
 

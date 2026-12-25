@@ -50,7 +50,7 @@ module mpas_cap_netcdf_mod
   use coupler_log_mod,    only : COMP_ATM, log_error, log_warning, log_info
   use nc_writer_mod,      only : nc_create, nc_global_header, nc_def_latlon, nc_def_field2d
   use cpl_grids_mod,      only : index_round, lon_m180to180_loop
-  use cpl_fields_mod,     only : cpl_field_attributes
+  use cpl_fields_mod,     only : cpl_field_attributes, cpl_is_synthetic_field
 
   implicit none
   private
@@ -323,6 +323,9 @@ contains
     allocate(fldnames(itemCount))
     call ESMF_StateGet(exportState, itemNameList=fldnames, rc=rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    ! os campos sintéticos da vegetação não vão para o diagnóstico
+    fldnames = pack(fldnames, .not. cpl_is_synthetic_field(fldnames))
+    itemCount = size(fldnames)
 
     ! 2. Decomposição MPI reutilizada de netcdf_init_coords
     ! nLocal = size(fptr) [localCells_ESMF] pode diferir do nLocal usado em

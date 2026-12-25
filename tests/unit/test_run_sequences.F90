@@ -8,6 +8,9 @@
 !!                de a sequência virar texto (copiados aqui do esm.F90 da
 !!                R-FASE13-21); nenhum texto passa do número de linhas ou do
 !!                comprimento de linha
+!!   vegetacao    insert_vegetation põe as três linhas da vegetação em volta
+!!                de 'MPAS' em cada sequência, sem mudar as demais, e recusa
+!!                uma sequência sem 'MPAS' ou sem lugar para elas
 !!   escolha      run_sequence_name escolhe, para as 16 combinações das
 !!                chaves, a mesma sequência que a cadeia de if do driver
 !!                escolhia
@@ -26,7 +29,7 @@ program test_run_sequences
                                  NUOPC_FreeFormatLen
   use run_sequences_mod,  only : RUN_SEQUENCES, RUN_SEQUENCE_LINE_LEN, MAX_RUN_SEQUENCE_LINES, &
                                  run_sequence_name, run_sequence_index, run_sequence_lines,    &
-                                 run_sequence_from_file
+                                 run_sequence_from_file, insert_vegetation
   use coupler_config_mod, only : config_read, cfg_run_sequence_file
   implicit none
 
@@ -60,6 +63,9 @@ program test_run_sequences
     [character(len=LW) :: O2A, 'MPAS', A2M, O2M, 'MED', M2O, 'OCN'])
   call outcome('tabela: sete sequencias', size(RUN_SEQUENCES) == 7)
   call check_limits()
+
+  ! --- vegetacao ----------------------------------------------------------
+  call check_vegetation()
 
   ! --- escolha ------------------------------------------------------------
   call check_choice()
@@ -110,11 +116,46 @@ contains
       if (n < 1) ok = .false.
     end do
     call outcome('tabela: textos dentro dos limites', ok)
-    call run_sequence_lines('A; B; C; D; E; F; G; H; I; J; K', lines, n)
-    call outcome('limites: 11 linhas recusadas', n == -1)
+    call run_sequence_lines('A; B; C; D; E; F; G; H; I; J; K; L; M', lines, n)
+    call outcome('limites: 13 linhas aceitas', n == MAX_RUN_SEQUENCE_LINES .and. n == 13)
+    call run_sequence_lines('A; B; C; D; E; F; G; H; I; J; K; L; M; N', lines, n)
+    call outcome('limites: 14 linhas recusadas', n == -1)
     call run_sequence_lines('linha de mais de vinte e quatro caracteres', lines, n)
     call outcome('limites: linha longa recusada', n == -1)
   end subroutine check_limits
+
+  !> @brief As linhas da vegetação em cada sequência da tabela e os casos recusados.
+  subroutine check_vegetation()
+    character(len=LW) :: before(MAX_RUN_SEQUENCE_LINES), lines(MAX_RUN_SEQUENCE_LINES)
+    integer :: i, k, n, nb
+    logical :: ok
+
+    ok = .true.
+    do k = 1, size(RUN_SEQUENCES)
+      call run_sequence_lines(RUN_SEQUENCES(k)%text, before, nb)
+      call run_sequence_lines(RUN_SEQUENCES(k)%text, lines, n)
+      call insert_vegetation(lines, n)
+      if (n /= nb + 3) then
+        ok = .false.
+        cycle
+      end if
+      do i = 2, n - 2
+        if (lines(i) /= 'MPAS') cycle
+        ok = ok .and. lines(i-1) == 'VEG -> MPAS' .and. lines(i+1) == 'MPAS -> VEG' .and. &
+             lines(i+2) == 'VEG'
+      end do
+      ok = ok .and. count(lines(1:n) == 'MPAS') == 1 .and. &
+           all(pack(lines(1:n), index(lines(1:n), 'VEG') == 0) == before(1:nb))
+    end do
+    call outcome('vegetacao: VEG->MPAS antes de MPAS, MPAS->VEG e VEG depois, nas sete', ok)
+
+    call run_sequence_lines('OCN; MED', lines, n)
+    call insert_vegetation(lines, n)
+    call outcome('vegetacao: sequencia sem MPAS recusada', n == -1)
+    call run_sequence_lines('MPAS; B; C; D; E; F; G; H; I; J; K', lines, n)
+    call insert_vegetation(lines, n)
+    call outcome('vegetacao: sem lugar para as tres linhas, recusada', n == -1)
+  end subroutine check_vegetation
 
   !> @brief Para as 16 combinações, a mesma sequência da cadeia de if antiga.
   subroutine check_choice()
