@@ -15,7 +15,9 @@
 !! O teste confere, em todas as configurações válidas do mapa (com o DATM
 !! ou o MONAN-A, o DOCN ou o MOM6, com ou sem o contorno pelo mediador e o
 !! SIS2), que a escolha pelo mapa dá os mesmos conectores, na mesma ordem,
-!! e que nenhum conector do mapa fica sem lugar na lista do driver.
+!! e que nenhum conector do mapa fica sem lugar na lista do driver. Com a
+!! vegetação sintética ligada, os conectores são os mesmos, seguidos de
+!! ATM->VEG e VEG->ATM; com campos num só sentido, só o conector dele.
 !!
 !! Saída: uma linha PASSOU/FALHOU por caso e, no fim, "TODOS OS TESTES
 !! PASSARAM" ou o número de falhas; termina com código 1 se algum falhar.
@@ -25,9 +27,9 @@ program test_connectors
   implicit none
 
   type(cpl_config_t) :: cfg
-  integer :: nfailures, ia, io, im, is, n, t_unlisted, n_before, k, ncases
+  integer :: nfailures, ia, io, im, is, iv, n, t_unlisted, n_before, k, ncases
   integer :: order(N_CONNECTORS), before(N_CONNECTORS)
-  character(len=80) :: name
+  character(len=100) :: name
   logical :: ok
 
   nfailures = 0
@@ -36,28 +38,34 @@ program test_connectors
     do io = 0, 1
       do im = 0, 1
         do is = 0, 1
-          cfg = cpl_config_t(merge('datm', 'mpas', ia == 1), merge('docn', 'mom6', io == 1), &
-                             merge('sis2', 'none', is == 1), merge('med', 'ocn', im == 1))
-          if (.not. cpl_config_is_valid(cfg)) cycle
-          ncases = ncases + 1
-          call cpl_driver_connectors(cfg, order, n, t_unlisted)
-          call connectors_before(cfg, before, n_before)
-          ok = n == n_before .and. t_unlisted == 0
-          if (ok) ok = all(order(1:n) == before(1:n))
-          write(name, '(8A)') 'atm=', trim(cfg%atm_model), ' ocn=', trim(cfg%ocn_model), &
-            ' ice=', trim(cfg%ice_model), ' contorno=', trim(cfg%atm_boundary)
-          call outcome(trim(name)//': conectores iguais aos de antes', ok)
-          if (.not. ok) then
-            write(*, '(A,7(1X,A))') '   pelo mapa:', &
-              (CONNECTOR_SRC(order(k))//'->'//CONNECTOR_DST(order(k)), k = 1, n)
-            write(*, '(A,7(1X,A))') '   antes:    ', &
-              (CONNECTOR_SRC(before(k))//'->'//CONNECTOR_DST(before(k)), k = 1, n_before)
-          end if
+          do iv = 0, 3
+            cfg = cpl_config_t(merge('datm', 'mpas', ia == 1), merge('docn', 'mom6', io == 1), &
+                               merge('sis2', 'none', is == 1), merge('med', 'ocn', im == 1), &
+                               merge(6, 0, btest(iv, 0)), merge(1, 0, btest(iv, 1)))
+            if (.not. cpl_config_is_valid(cfg)) cycle
+            ncases = ncases + 1
+            call cpl_driver_connectors(cfg, order, n, t_unlisted)
+            call connectors_before(cfg, before, n_before)
+            if (btest(iv, 0)) call put_connector('ATM', 'VEG', before, n_before)
+            if (btest(iv, 1)) call put_connector('VEG', 'ATM', before, n_before)
+            ok = n == n_before .and. t_unlisted == 0
+            if (ok) ok = all(order(1:n) == before(1:n))
+            write(name, '(8A,2(A,I0))') 'atm=', trim(cfg%atm_model), ' ocn=', trim(cfg%ocn_model), &
+              ' ice=', trim(cfg%ice_model), ' contorno=', trim(cfg%atm_boundary),          &
+              ' veg=', cfg%veg_fields_in, '/', cfg%veg_fields_out
+            call outcome(trim(name)//': conectores iguais aos de antes', ok)
+            if (.not. ok) then
+              write(*, '(A,9(1X,A))') '   pelo mapa:', &
+                (CONNECTOR_SRC(order(k))//'->'//CONNECTOR_DST(order(k)), k = 1, n)
+              write(*, '(A,9(1X,A))') '   antes:    ', &
+                (CONNECTOR_SRC(before(k))//'->'//CONNECTOR_DST(before(k)), k = 1, n_before)
+            end if
+          end do
         end do
       end do
     end do
   end do
-  call outcome('todas as configuracoes aceitas conferidas (8)', ncases == 8)
+  call outcome('todas as configuracoes aceitas conferidas, com e sem vegetacao (32)', ncases == 32)
 
   if (nfailures == 0) then
     write(*, '(A)') 'TODOS OS TESTES PASSARAM'

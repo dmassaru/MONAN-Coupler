@@ -48,6 +48,7 @@ CAMADAS = [
     ('caps/ocean/docn_*',   3, 'componentes', 'DOCN'),
     ('caps/ocean/*',        3, 'componentes', 'MOM6'),
     ('caps/ice/*',          3, 'componentes', 'SIS2'),
+    ('caps/veg/*',          3, 'componentes', 'vegetação sintética'),
     ('caps/template/*',     3, 'componentes', 'cap modelo'),
     ('driver/*',            4, 'driver', ''),
     ('main/*',              5, 'programa principal', ''),

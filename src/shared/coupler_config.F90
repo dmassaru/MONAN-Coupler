@@ -18,6 +18,7 @@
 !!   &nuopc_ocn        arquivo de grade do MOM6
 !!   &nuopc_petlayout  modo de acoplamento e divisão de PETs
 !!   &nuopc_regrid     (opcional) esquema de interpolação por rota
+!!   &nuopc_veg        (opcional) componente sintético de vegetação (veg_config)
 !!
 !! Os valores padrão formam a configuração de produção: MONAN-A, MOM6 e
 !! SIS2, com o contorno da atmosfera pelo mediador. Que modelos podem ocupar
@@ -50,6 +51,7 @@
 module coupler_config_mod
 
   use coupler_utils_mod, only : str_lower
+  use veg_config_mod,    only : veg_config_t, veg_config_read, veg_config_problem, veg_config_is_active
 
   implicit none
   private
@@ -137,6 +139,9 @@ module coupler_config_mod
   character(len=32),  public, protected :: cfg_regrid_class(MAX_REGRID_OVERRIDES)   = ''
   character(len=128), public, protected :: cfg_regrid_options(MAX_REGRID_OVERRIDES) = ''
 
+  ! &nuopc_veg (opcional): componente sintético de vegetação (veg_config)
+  type(veg_config_t), public, protected :: cfg_veg = veg_config_t()
+
   ! Componentes
   ! Uma posição do acoplamento (atmosfera, oceano, gelo) é ocupada por um
   ! modelo, escolhido no nuopc.input pela chave <posição>_model (atm_model,
@@ -199,12 +204,16 @@ module coupler_config_mod
   !> Configuração de componentes: o modelo de cada posição e o contorno da
   !! atmosfera. O mapa de acoplamento (cpl_map) recebe a configuração como
   !! argumento em todas as consultas; cpl_current_config dá a lida do
-  !! nuopc.input. Os valores padrão são os da produção.
+  !! nuopc.input. Os valores padrão são os da produção. Os campos trocados
+  !! com a vegetação sintética (&nuopc_veg) são zero sem ela; não fazem parte
+  !! das combinações de COUPLER_MODES, porque valem com qualquer uma.
   type, public :: cpl_config_t
     character(len=MODEL_NAME_LEN) :: atm_model    = 'mpas'
     character(len=MODEL_NAME_LEN) :: ocn_model    = 'mom6'
     character(len=MODEL_NAME_LEN) :: ice_model    = 'sis2'
     character(len=3)              :: atm_boundary = 'med'
+    integer :: veg_fields_in  = 0   !< campos da atmosfera para a vegetação
+    integer :: veg_fields_out = 0   !< campos da vegetação para a atmosfera
   end type cpl_config_t
 
   public :: cpl_current_config, config_values, config_from_values, config_value
@@ -352,6 +361,10 @@ contains
     type(cpl_config_t) :: cfg
 
     cfg = cpl_config_t(cfg_atm_model, cfg_ocn_model, cfg_ice_model, cfg_atm_boundary)
+    if (veg_config_is_active(cfg_veg)) then
+      cfg%veg_fields_in  = cfg_veg%fields_in
+      cfg%veg_fields_out = cfg_veg%fields_out
+    end if
   end function cpl_current_config
 
   !> @brief Valores da configuração, na ordem de CONFIG_KEYS.
@@ -449,6 +462,7 @@ contains
     type(mode_group_t)      :: mode_keys
     type(petlayout_group_t) :: petlayout
     type(regrid_group_t)    :: regrid
+    type(veg_config_t)      :: veg
     type(cpl_config_t)      :: components   ! modelos escolhidos e contorno
 
     character(len=512) :: fpath
@@ -522,6 +536,7 @@ contains
     call publish_components(components)
     call publish_petlayout_group(petlayout)
     call publish_regrid_group(regrid)
+    cfg_veg = veg
 
   contains
 
@@ -548,6 +563,9 @@ contains
       if (.not. group_ok(ios, 'nuopc_petlayout')) return
       call read_regrid_group(unit, regrid, ios)
       if (.not. group_ok(ios, 'nuopc_regrid', optional_group=.true.)) return
+      veg = cfg_veg
+      call veg_config_read(unit, veg, ios)
+      if (.not. group_ok(ios, 'nuopc_veg', optional_group=.true.)) return
     end subroutine read_groups
 
     !> Interpreta o iostat de uma leitura de namelist.
@@ -586,6 +604,8 @@ contains
         call config_error(is_root, trim(COUPLER_MODES(mode)%note))
       else if (mode_keys%use_docn_ice .and. len_trim(docn%docn_ice_file) == 0) then
         call config_error(is_root, 'use_docn_ice=.true. exige docn_ice_file em &nuopc_docn.')
+      else if (len(veg_config_problem(veg, driver%dt_coupling)) > 0) then
+        call config_error(is_root, veg_config_problem(veg, driver%dt_coupling))
       else if (mode_group_valid(mode_keys, is_root)) then
         valid_config = .true.
       end if

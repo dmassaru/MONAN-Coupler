@@ -54,6 +54,7 @@ module coupler_log_mod
   character(len=*), parameter, public :: COMP_ATM = 'ATM'
   character(len=*), parameter, public :: COMP_OCN = 'OCN'
   character(len=*), parameter, public :: COMP_ICE = 'ICE'
+  character(len=*), parameter, public :: COMP_VEG = 'VEG'
   character(len=*), parameter, public :: COMP_DATM = 'DATM'
   character(len=*), parameter, public :: COMP_DOCN = 'DOCN'
   character(len=*), parameter, public :: COMP_MED = 'MED'

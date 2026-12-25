@@ -17,6 +17,8 @@
 !!   OCN@ocn_mom6  grade tripolar do MOM6
 !!   OCN@docn      grade do DOCN
 !!   ICE@ice_sis2  grade tripolar do SIS2
+!!   VEG@veg_synth grade regular de 1 grau da vegetação sintética, a mesma do
+!!                 cap atmosférico
 !!   MED@atm_med   grade regular de 1 grau do mediador, malha da física bulk
 !!   MED@ocn_med   grade tripolar do mediador
 !!
@@ -44,10 +46,14 @@
 !!                             ocn_model=mom6)
 !!   med_to_mpas / ocn_to_mpas contorno oceânico da atmosfera pelo mediador
 !!                             ou direto do oceano (atm_boundary=med ou ocn)
+!!   veg_in_NN / veg_out_NN    a vegetação sintética (&nuopc_veg) recebe da
+!!                             atmosfera, ou lhe devolve, ao menos NN campos
 !! As consultas que percorrem configurações (cpl_arrivals, cpl_exports)
 !! combinam os modelos de cada posição listados em COMPONENTS e os dois
 !! contornos, e consideram só as combinações aceitas pela tabela
-!! COUPLER_MODES (coupler_config), a mesma que config_read consulta.
+!! COUPLER_MODES (coupler_config), a mesma que config_read consulta. Os
+!! números de campos da vegetação não entram na combinação: valem sempre os
+!! da configuração dada.
 !!
 !! Configuração (cpl_config_t, de coupler_config): o modelo de cada posição
 !! e o contorno. Toda consulta a recebe como argumento (cfg); o mapa não lê
@@ -124,7 +130,7 @@ module cpl_map_mod
                                     BOUNDARY_CONDITIONS, CONFIG_KEYS, config_value,   &
                                     config_from_values, MODEL_NAME_LEN
   use regrid_base_mod,       only : regrid_fill_t, OPTIONS_LEN
-  use cpl_fields_mod,        only : CPL_NAME_LEN
+  use cpl_fields_mod,        only : CPL_NAME_LEN, VEG_FIELDS_IN, VEG_FIELDS_OUT
 
   implicit none
   private
@@ -141,6 +147,7 @@ module cpl_map_mod
   public :: N_CONNECTORS, CONNECTOR_SRC, CONNECTOR_DST
   public :: cpl_export_t, EXPORTS, cpl_exports
   public :: cpl_gap_t, GAPS, cpl_is_gap
+  public :: VEG_IN_CONDITIONS, VEG_OUT_CONDITIONS
 
   integer, parameter :: r8 = ESMF_KIND_R8
 
@@ -173,6 +180,7 @@ module cpl_map_mod
     cpl_grid_ref_t('ocn_mom6', 'OCN', 'tripolar', 'grade do MOM6'),                        &
     cpl_grid_ref_t('docn',     'OCN', 'latlon',   'grade do DOCN, conforme o arquivo'),    &
     cpl_grid_ref_t('ice_sis2', 'ICE', 'tripolar', 'grade do SIS2'),                        &
+    cpl_grid_ref_t('veg_synth', 'VEG', 'latlon',  'grade da vegetacao sintetica, a de atm_cap'),   &
     cpl_grid_ref_t('atm_med',  'MED', 'latlon',   'malha de fluxo do mediador, 1 grau'),   &
     cpl_grid_ref_t('ocn_med',  'MED', 'tripolar', 'oceano no mediador') ]
 
@@ -266,6 +274,19 @@ module cpl_map_mod
   !> Contorno da superfície para o MONAN-A, direto do DOCN.
   character(len=CPL_NAME_LEN), parameter :: GROUP_DOCN_ATM(*) = [character(len=CPL_NAME_LEN) :: 'Si_ifrac', 'So_u', 'So_v', 'Sf_zorl']
 
+  !> Condição de cada campo de VEG_FIELDS_IN e de VEG_FIELDS_OUT, na mesma
+  !! ordem: o k-ésimo campo existe com ao menos k campos naquele sentido.
+  character(len=12), parameter :: VEG_IN_CONDITIONS(*) = [character(len=12) ::             &
+    'veg_in_01', 'veg_in_02', 'veg_in_03', 'veg_in_04', 'veg_in_05',  &
+    'veg_in_06', 'veg_in_07', 'veg_in_08', 'veg_in_09', 'veg_in_10',  &
+    'veg_in_11', 'veg_in_12', 'veg_in_13', 'veg_in_14', 'veg_in_15',  &
+    'veg_in_16', 'veg_in_17', 'veg_in_18', 'veg_in_19', 'veg_in_20']
+  character(len=12), parameter :: VEG_OUT_CONDITIONS(*) = [character(len=12) ::            &
+    'veg_out_01', 'veg_out_02', 'veg_out_03', 'veg_out_04', 'veg_out_05',  &
+    'veg_out_06', 'veg_out_07', 'veg_out_08', 'veg_out_09', 'veg_out_10',  &
+    'veg_out_11', 'veg_out_12', 'veg_out_13', 'veg_out_14', 'veg_out_15',  &
+    'veg_out_16', 'veg_out_17', 'veg_out_18', 'veg_out_19', 'veg_out_20']
+
   !> Índice dos laços implícitos das passagens em EXCHANGES.
   integer :: i_group
 
@@ -332,7 +353,17 @@ module cpl_map_mod
       i_group = 1, size(GROUP_DOCN_ATM)),                                                                                                     &
     ! 11. MONAN-A: da grade do cap para as células (caixa do centro, mpas_adapter)
     (cpl_exchange_t(GROUP_ATM_SURFACE(i_group),   'ATM@atm_cap',  'ATM@mpas',     'cap',              'mpas',                   ''),          &
-      i_group = 1, size(GROUP_ATM_SURFACE)) ]
+      i_group = 1, size(GROUP_ATM_SURFACE)),                                                                                                   &
+    ! 12. Vegetação sintética: das células do MONAN-A para a grade do cap e dela
+    !     para a vegetação; e a volta. Os valores não entram na física.
+    (cpl_exchange_t(VEG_FIELDS_IN(i_group),       'ATM@mpas',     'ATM@atm_cap',  'cap',              VEG_IN_CONDITIONS(i_group),   ''),       &
+      i_group = 1, size(VEG_FIELDS_IN)),                                                                                                       &
+    (cpl_exchange_t(VEG_FIELDS_IN(i_group),       'ATM@atm_cap',  'VEG@veg_synth', 'conector',         VEG_IN_CONDITIONS(i_group),   'bilinear'),&
+      i_group = 1, size(VEG_FIELDS_IN)),                                                                                                       &
+    (cpl_exchange_t(VEG_FIELDS_OUT(i_group),      'VEG@veg_synth', 'ATM@atm_cap',  'conector',         VEG_OUT_CONDITIONS(i_group),  'bilinear'),&
+      i_group = 1, size(VEG_FIELDS_OUT)),                                                                                                      &
+    (cpl_exchange_t(VEG_FIELDS_OUT(i_group),      'ATM@atm_cap',  'ATM@mpas',     'cap',              VEG_OUT_CONDITIONS(i_group),  ''),       &
+      i_group = 1, size(VEG_FIELDS_OUT)) ]
 
   ! EXPORTS
   !> Exportação de cada modelo, na ordem do anúncio do cap. Os grupos do
@@ -360,7 +391,12 @@ module cpl_map_mod
     ! DOCN (DOCN_cap)
     (cpl_export_t(EXPORT_DOCN(i_group),    'OCN@docn',     'docn'), i_group = 1, size(EXPORT_DOCN)),       &
     ! SIS2 (sis_cap_MONAN)
-    (cpl_export_t(GROUP_ICE_SIS2(i_group), 'ICE@ice_sis2', 'sis2'), i_group = 1, size(GROUP_ICE_SIS2)) ]
+    (cpl_export_t(GROUP_ICE_SIS2(i_group), 'ICE@ice_sis2', 'sis2'), i_group = 1, size(GROUP_ICE_SIS2)),    &
+    ! Vegetação sintética (src/caps/veg): o que o MONAN-A lhe dá e o que ela devolve
+    (cpl_export_t(VEG_FIELDS_IN(i_group),  'ATM@atm_cap',   VEG_IN_CONDITIONS(i_group)),                   &
+      i_group = 1, size(VEG_FIELDS_IN)),                                                                   &
+    (cpl_export_t(VEG_FIELDS_OUT(i_group), 'VEG@veg_synth', VEG_OUT_CONDITIONS(i_group)),                  &
+      i_group = 1, size(VEG_FIELDS_OUT)) ]
 
   ! GAPS
   type(cpl_gap_t), parameter :: GAPS(*) = [                                                            &
@@ -417,11 +453,11 @@ module cpl_map_mod
   !! componentes na configuração (cpl_driver_connectors); MED->ATM e
   !! OCN->ATM se excluem pela chave atm_boundary. Esta ordem não é a de
   !! EXCHANGES, que define a ordem do anúncio dos campos.
-  integer, parameter :: N_CONNECTORS = 7
+  integer, parameter :: N_CONNECTORS = 9
   character(len=3), parameter :: CONNECTOR_SRC(N_CONNECTORS) = &
-    ['ATM', 'OCN', 'MED', 'MED', 'OCN', 'MED', 'ICE']
+    ['ATM', 'OCN', 'MED', 'MED', 'OCN', 'MED', 'ICE', 'ATM', 'VEG']
   character(len=3), parameter :: CONNECTOR_DST(N_CONNECTORS) = &
-    ['MED', 'MED', 'OCN', 'ATM', 'ATM', 'ICE', 'MED']
+    ['MED', 'MED', 'OCN', 'ATM', 'ATM', 'ICE', 'MED', 'VEG', 'ATM']
 
 contains
 
@@ -534,7 +570,7 @@ contains
   !> @brief A lista de condições when vale em alguma configuração válida que
   !! concorda com cfg nas chaves listadas. As configurações percorridas são
   !! as combinações dos modelos de cada posição de COMPONENTS e dos
-  !! contornos de ATM_BOUNDARIES.
+  !! contornos de ATM_BOUNDARIES, com os campos da vegetação de cfg.
   logical function applies_in_some(when, cfg, keys) result(applies)
     character(len=*),   intent(in) :: when, keys
     type(cpl_config_t), intent(in) :: cfg
@@ -553,6 +589,8 @@ contains
           do ib = 1, size(ATM_BOUNDARIES)
             c = config_from_values([character(len=MODEL_NAME_LEN) :: COMPONENTS(ia)%model, &
                                     COMPONENTS(io)%model, COMPONENTS(ii)%model, ATM_BOUNDARIES(ib)])
+            c%veg_fields_in  = cfg%veg_fields_in
+            c%veg_fields_out = cfg%veg_fields_out
             if (.not. cpl_config_is_valid(c)) cycle
             if (.not. agrees(c, cfg, keys)) cycle
             if (cpl_exchange_applies(t, c)) then
@@ -717,7 +755,8 @@ contains
   end function cpl_unlisted_connector
 
   !> @brief Verdadeiro se todas as condições da lista são nomes de modelo de
-  !! COMPONENTS (menos 'none') ou condições de contorno (BOUNDARY_CONDITIONS).
+  !! COMPONENTS (menos 'none'), condições de contorno (BOUNDARY_CONDITIONS) ou
+  !! condições da vegetação (VEG_IN_CONDITIONS, VEG_OUT_CONDITIONS).
   pure logical function cpl_valid_conditions(when) result(ok)
     character(len=*), intent(in) :: when
     character(len=CPL_WHEN_LEN) :: rest, cond
@@ -727,7 +766,9 @@ contains
     do while (len_trim(rest) > 0)
       call next_condition(rest, cond)
       if (trim(cond) == 'none' .or. .not. (any(COMPONENTS%model == cond) .or. &
-                                           any(BOUNDARY_CONDITIONS == cond))) then
+                                           any(BOUNDARY_CONDITIONS == cond) .or. &
+                                           any(VEG_IN_CONDITIONS == cond) .or.   &
+                                           any(VEG_OUT_CONDITIONS == cond))) then
         ok = .false.
         return
       end if
@@ -804,7 +845,8 @@ contains
   !> @brief Uma condição da coluna when, na configuração cfg: o nome de um
   !! modelo vale se ele ocupa uma posição; uma condição de contorno
   !! (BOUNDARY_CONDITIONS) vale com o contorno correspondente de
-  !! ATM_BOUNDARIES. 'none' e nomes desconhecidos não valem.
+  !! ATM_BOUNDARIES; a k-ésima condição da vegetação vale com ao menos k
+  !! campos naquele sentido. 'none' e nomes desconhecidos não valem.
   pure logical function condition_holds(cond, cfg) result(applies)
     character(len=*),   intent(in) :: cond
     type(cpl_config_t), intent(in) :: cfg
@@ -818,6 +860,11 @@ contains
         return
       end if
     end do
+    do k = 1, size(VEG_IN_CONDITIONS)
+      if (trim(cond) == trim(VEG_IN_CONDITIONS(k)))  applies = cfg%veg_fields_in  >= k
+      if (trim(cond) == trim(VEG_OUT_CONDITIONS(k))) applies = cfg%veg_fields_out >= k
+    end do
+    if (applies) return
     applies = trim(cond) == trim(cfg%atm_model) .or. trim(cond) == trim(cfg%ocn_model) .or. &
               trim(cond) == trim(cfg%ice_model)
   end function condition_holds

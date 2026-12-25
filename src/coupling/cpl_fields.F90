@@ -34,6 +34,12 @@
 !! tabela estão registradas em docs/estado-do-projeto.md e ficam até uma
 !! decisão do GT.
 !!
+!! Campos sintéticos (Sv_a2v_NN e Sv_v2a_NN): os do componente sintético de
+!! vegetação (&nuopc_veg, src/caps/veg), que só servem para medir o custo do
+!! acoplamento e não entram na física nem nos diagnósticos
+!! (cpl_is_synthetic_field). Os nomes são listas (VEG_FIELDS_IN e
+!! VEG_FIELDS_OUT); a rodada usa os primeiros de cada uma.
+!!
 !! Este módulo não decide o que é anunciado (isso sai do mapa):
 !! cpl_nuopc_dictionary (cpl_check) registra estes nomes, com a unidade, no
 !! dicionário do NUOPC, e um nome fora de FIELDS para a rodada no anúncio.
@@ -44,6 +50,8 @@
 
 module cpl_fields_mod
 
+  use veg_config_mod, only : MAX_VEG_FIELDS
+
   implicit none
   private
 
@@ -52,8 +60,22 @@ module cpl_fields_mod
   public :: CPL_NAME_LEN
   public :: cpl_field_index
   public :: cpl_field_attributes
+  public :: VEG_FIELDS_IN, VEG_FIELDS_OUT, cpl_is_synthetic_field
 
   integer, parameter :: CPL_NAME_LEN = 24   !< comprimento dos nomes de campo
+
+  !> Campos sintéticos da atmosfera para a vegetação.
+  character(len=CPL_NAME_LEN), parameter :: VEG_FIELDS_IN(*) = [character(len=CPL_NAME_LEN) ::   &
+    'Sv_a2v_01', 'Sv_a2v_02', 'Sv_a2v_03', 'Sv_a2v_04', 'Sv_a2v_05',  &
+    'Sv_a2v_06', 'Sv_a2v_07', 'Sv_a2v_08', 'Sv_a2v_09', 'Sv_a2v_10',  &
+    'Sv_a2v_11', 'Sv_a2v_12', 'Sv_a2v_13', 'Sv_a2v_14', 'Sv_a2v_15',  &
+    'Sv_a2v_16', 'Sv_a2v_17', 'Sv_a2v_18', 'Sv_a2v_19', 'Sv_a2v_20']
+  !> Campos sintéticos da vegetação para a atmosfera.
+  character(len=CPL_NAME_LEN), parameter :: VEG_FIELDS_OUT(*) = [character(len=CPL_NAME_LEN) ::  &
+    'Sv_v2a_01', 'Sv_v2a_02', 'Sv_v2a_03', 'Sv_v2a_04', 'Sv_v2a_05',  &
+    'Sv_v2a_06', 'Sv_v2a_07', 'Sv_v2a_08', 'Sv_v2a_09', 'Sv_v2a_10',  &
+    'Sv_v2a_11', 'Sv_v2a_12', 'Sv_v2a_13', 'Sv_v2a_14', 'Sv_v2a_15',  &
+    'Sv_v2a_16', 'Sv_v2a_17', 'Sv_v2a_18', 'Sv_v2a_19', 'Sv_v2a_20']
 
   !> Um campo trocado no acoplamento.
   type :: cpl_field_t
@@ -64,6 +86,9 @@ module cpl_fields_mod
     character(len=64)           :: long_name = ''  !< atributo long_name nos diagnósticos NetCDF
     character(len=48)           :: cf_name   = ''  !< atributo standard_name (CF) nos diagnósticos
   end type cpl_field_t
+
+  !> Índice dos laços implícitos de FIELDS.
+  integer :: i_veg
 
   !> Dicionário dos campos, agrupado pelo componente que produz o campo.
   type(cpl_field_t), parameter :: FIELDS(*) = [                                                          &
@@ -216,7 +241,12 @@ module cpl_fields_mod
                 cf_name='surface_net_downward_shortwave_flux'),                                          &
     cpl_field_t('Fioi_swnet_idf', 'W m-2',      '', 'onda curta liquida no gelo, infravermelho difuso',  &
                 long_name='Onda curta IR difuso (gelo)',                                                 &
-                cf_name='surface_net_downward_shortwave_flux') ]
+                cf_name='surface_net_downward_shortwave_flux'),                                          &
+    ! Componente sintético de vegetação (&nuopc_veg)
+    (cpl_field_t(VEG_FIELDS_IN(i_veg),  '1',    '', 'sintetico, da atmosfera para a vegetacao'),         &
+      i_veg = 1, MAX_VEG_FIELDS),                                                                        &
+    (cpl_field_t(VEG_FIELDS_OUT(i_veg), '1',    '', 'sintetico, da vegetacao para a atmosfera'),         &
+      i_veg = 1, MAX_VEG_FIELDS) ]
 
 contains
 
@@ -233,6 +263,15 @@ contains
       end if
     end do
   end function cpl_field_index
+
+  !> @brief O campo é do componente sintético de vegetação: fica fora da
+  !! física e dos arquivos de diagnóstico.
+  !!
+  !! @param[in] name  nome do campo
+  elemental logical function cpl_is_synthetic_field(name) result(synthetic)
+    character(len=*), intent(in) :: name
+    synthetic = any(VEG_FIELDS_IN == name) .or. any(VEG_FIELDS_OUT == name)
+  end function cpl_is_synthetic_field
 
   !> @brief Atributos NetCDF de um campo nos diagnósticos: units, long_name e
   !! standard_name.

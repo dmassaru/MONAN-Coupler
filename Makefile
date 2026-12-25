@@ -55,6 +55,7 @@ override OBJDIR  := build/obj
 override MODDIR  := build/mod
 override BINDIR  := bin
 SRC_SUBDIRS := shared regrid coupling caps/atmos caps/ocean caps/ocean/upstream caps/ice \
+               caps/veg \
                mediator driver main
 vpath %.F90 $(addprefix $(SRCDIR)/,$(SRC_SUBDIRS))
 

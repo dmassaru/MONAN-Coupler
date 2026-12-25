@@ -574,7 +574,7 @@ contains
 
   !> @brief As condições do mapa que valem na configuração, para o log: os
   !! modelos da atmosfera e do oceano, a condição do contorno e o modelo do
-  !! gelo, se houver.
+  !! gelo, se houver, e a vegetação sintética, se ligada.
   function describe_config(cfg) result(txt)
     type(cpl_config_t), intent(in) :: cfg
     character(len=:), allocatable :: txt
@@ -582,6 +582,8 @@ contains
     txt = trim(cfg%atm_model)//', '//trim(cfg%ocn_model)//', '// &
           trim(merge('med_to_mpas', 'ocn_to_mpas', cfg%atm_boundary == 'med'))
     if (trim(cfg%ice_model) /= 'none') txt = txt//', '//trim(cfg%ice_model)
+    if (cfg%veg_fields_in > 0 .or. cfg%veg_fields_out > 0) txt = txt//', vegetacao sintetica ('// &
+      int_to_str(cfg%veg_fields_in)//' campo(s) de ida, '//int_to_str(cfg%veg_fields_out)//' de volta)'
   end function describe_config
 
   !> @brief Grava uma linha do relatório no log (log_report, prefixo CPL-REL:).

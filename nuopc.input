@@ -23,6 +23,7 @@
 !   &nuopc_ocn        MOM6
 !   &nuopc_docn       oceano de dados (OISST) e diagnóstico da importação
 !   &nuopc_regrid     troca de esquema de interpolação (opcional)
+!   &nuopc_veg        componente sintético de vegetação (opcional; ausente)
 !=======================================================================
 
 !-----------------------------------------------------------------------
@@ -208,3 +209,23 @@
 !-----------------------------------------------------------------------
 &nuopc_regrid
 /
+
+!-----------------------------------------------------------------------
+! &nuopc_veg (opcional; ausente aqui: sem vegetação, como na produção)
+! Componente sintético de vegetação, só para medir custo: troca campos com
+! a atmosfera pelo caminho real do cap e dos conectores, e a atmosfera
+! descarta o que recebe. Não muda resultados.
+!   veg_model       none (padrão) | synth
+!   veg_fields_in   campos da atmosfera para a vegetação, 1 a 20 (6)
+!   veg_fields_out  campos da vegetação para a atmosfera, 1 a 20 (6)
+!   dt_veg          intervalo de troca [s], múltiplo de dt_coupling;
+!                   0 = dt_coupling (padrão)
+!   veg_load        carga de cálculo, em iterações por célula e por troca;
+!                   0 = nenhuma (padrão)
+! Exemplo (no formato de um grupo, sem os "!"):
+!   &nuopc_veg
+!     veg_model = 'synth'
+!     veg_fields_in = 6
+!     veg_fields_out = 6
+!   /
+!-----------------------------------------------------------------------

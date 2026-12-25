@@ -10,7 +10,7 @@ O mapa descreve o acoplamento que o código faz hoje. O mediador e os caps
 dos cinco modelos anunciam e realizam os campos a partir dele, na ordem
 das linhas de `EXCHANGES` (importação) e de `EXPORTS` (exportação).
 
-59 campos, 8 malhas, 151 trocas, 41 exportações e 6 rotas.
+99 campos, 9 malhas, 231 trocas, 81 exportações e 6 rotas.
 
 ## 1. Configurações
 
@@ -37,6 +37,7 @@ Cada troca vale numa lista de condições (coluna `when`):
 | --- | --- |
 | nome de um modelo (`mpas`, `datm`, `mom6`, `docn`, `sis2`) | o modelo ocupa a posição dele (`mom6`: `ocn_model = mom6`) |
 | `med_to_mpas` / `ocn_to_mpas` | contorno oceânico da atmosfera pelo mediador / direto do oceano (`atm_boundary = med` / `ocn`) |
+| `veg_in_NN` / `veg_out_NN` | a vegetação sintética (`&nuopc_veg`) recebe da atmosfera / devolve a ela ao menos NN campos (`veg_fields_in` / `veg_fields_out`) |
 
 Os modelos de cada posição e os dois contornos formam 16 combinações. A
 tabela `COUPLER_MODES` (`src/shared/coupler_config.F90`) diz o que
@@ -67,18 +68,21 @@ configuração de produção.
 
 Campos por conector em cada configuração conferida pelo teste:
 
-| Conector | `producao` | `mom6_sem_sis2` | `mpas_docn` | `datm_mom6` | `datm_docn` |
-| --- | --- | --- | --- | --- | --- |
-| ATM para MED | 13 | 13 | 13 | 9 | 9 |
-| OCN para MED | 4 | 4 | 3 | 4 | 3 |
-| ICE para MED | 6 | 0 | 0 | 0 | 0 |
-| MED para OCN | 14 | 14 | 14 | 14 | 14 |
-| MED para ICE | 16 | 0 | 0 | 0 | 0 |
-| MED para ATM | 7 | 7 | 0 | 0 | 0 |
-| OCN para ATM | 0 | 0 | 4 | 0 | 0 |
+| Conector | `producao` | `mom6_sem_sis2` | `mpas_docn` | `datm_mom6` | `datm_docn` | `producao_veg` |
+| --- | --- | --- | --- | --- | --- | --- |
+| ATM para MED | 13 | 13 | 13 | 9 | 9 | 13 |
+| OCN para MED | 4 | 4 | 3 | 4 | 3 | 4 |
+| ICE para MED | 6 | 0 | 0 | 0 | 0 | 6 |
+| MED para OCN | 14 | 14 | 14 | 14 | 14 | 14 |
+| MED para ICE | 16 | 0 | 0 | 0 | 0 | 16 |
+| MED para ATM | 7 | 7 | 0 | 0 | 0 | 7 |
+| OCN para ATM | 0 | 0 | 4 | 0 | 0 | 0 |
+| ATM para VEG | 0 | 0 | 0 | 0 | 0 | 20 |
+| VEG para ATM | 0 | 0 | 0 | 0 | 0 | 20 |
 
 `producao` é a configuração de validação (MONAN-A, MOM6 e SIS2, contorno
-pelo mediador). O driver não registra o DATM: as trocas com `datm`
+pelo mediador), e `producao_veg`, a mesma com a vegetação sintética e o
+número máximo de campos. O driver não registra o DATM: as trocas com `datm`
 descrevem o que o cap do DATM anuncia, e a conferência do mapa
 interrompe uma rodada com `atm_model = datm`.
 
@@ -226,6 +230,18 @@ como `remapmethod` (`cpl_write_methods`, em `src/coupling/cpl_check.F90`).
 | `So_v` | `OCN@docn` | `ATM@atm_cap` | `bilinear` | `mpas`, `docn`, `ocn_to_mpas` |
 | `Sf_zorl` | `OCN@docn` | `ATM@atm_cap` | `bilinear` | `mpas`, `docn`, `ocn_to_mpas` |
 
+### ATM para VEG
+
+| Campo | De | Para | Método | Quando |
+| --- | --- | --- | --- | --- |
+| `Sv_a2v_01` a `Sv_a2v_20` | `ATM@atm_cap` | `VEG@veg_synth` | `bilinear` | `veg_in_01` a `veg_in_20` |
+
+### VEG para ATM
+
+| Campo | De | Para | Método | Quando |
+| --- | --- | --- | --- | --- |
+| `Sv_v2a_01` a `Sv_v2a_20` | `VEG@veg_synth` | `ATM@atm_cap` | `bilinear` | `veg_out_01` a `veg_out_20` |
+
 ## 3. Trocas dentro dos componentes
 
 Passagens entre duas malhas do mesmo componente: código próprio do cap
@@ -294,6 +310,8 @@ Passagens entre duas malhas do mesmo componente: código próprio do cap
 | `Sf_zorl` | `ATM@atm_cap` | `ATM@mpas` | `cap` | `mpas` |
 | `Sf_albedo` | `ATM@atm_cap` | `ATM@mpas` | `cap` | `mpas` |
 | `Sx_omask` | `ATM@atm_cap` | `ATM@mpas` | `cap` | `mpas` |
+| `Sv_a2v_01` a `Sv_a2v_20` | `ATM@mpas` | `ATM@atm_cap` | `cap` | `veg_in_01` a `veg_in_20` |
+| `Sv_v2a_01` a `Sv_v2a_20` | `ATM@atm_cap` | `ATM@mpas` | `cap` | `veg_out_01` a `veg_out_20` |
 
 ## 4. Exportações dos modelos
 
@@ -305,19 +323,19 @@ algum conector.
 
 | Campo | Ponto | Quando | Consumido em |
 | --- | --- | --- | --- |
-| `Sa_pslv_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Sa_tbot_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Sa_u10m_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Sa_v10m_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_swdn_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_lwdn_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_rain_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Sa_shum_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_snow_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_sen_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_lat_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_taux_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
-| `Faxa_tauy_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn` |
+| `Sa_pslv_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Sa_tbot_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Sa_u10m_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Sa_v10m_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_swdn_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_lwdn_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_rain_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Sa_shum_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_snow_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_sen_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_lat_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_taux_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
+| `Faxa_tauy_mpas` | `ATM@atm_cap` | `mpas` | `producao`, `mom6_sem_sis2`, `mpas_docn`, `producao_veg` |
 | `Sa_u10m` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
 | `Sa_v10m` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
 | `Sa_tbot` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
@@ -327,11 +345,11 @@ algum conector.
 | `Faxa_lwdn` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
 | `Faxa_rain` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
 | `Faxa_snow` | `ATM@datm` | `datm` | `datm_mom6`, `datm_docn` |
-| `So_t` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6` |
+| `So_t` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6`, `producao_veg` |
 | `So_s` | `OCN@ocn_mom6` | `mom6` | nenhuma |
-| `So_u` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6` |
-| `So_v` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6` |
-| `So_omask` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6` |
+| `So_u` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6`, `producao_veg` |
+| `So_v` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6`, `producao_veg` |
+| `So_omask` | `OCN@ocn_mom6` | `mom6` | `producao`, `mom6_sem_sis2`, `datm_mom6`, `producao_veg` |
 | `Fioo_q` | `OCN@ocn_mom6` | `mom6` | nenhuma |
 | `Si_ifrac` | `OCN@ocn_mom6` | `mom6` | nenhuma |
 | `So_t` | `OCN@docn` | `docn` | `mpas_docn`, `datm_docn` |
@@ -340,12 +358,14 @@ algum conector.
 | `So_s` | `OCN@docn` | `docn` | nenhuma |
 | `So_u` | `OCN@docn` | `docn` | `mpas_docn`, `datm_docn` |
 | `So_v` | `OCN@docn` | `docn` | `mpas_docn`, `datm_docn` |
-| `Si_ifrac_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
-| `Si_avsdr_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
-| `Si_avsdf_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
-| `Si_anidr_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
-| `Si_anidf_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
-| `Si_t_sis2` | `ICE@ice_sis2` | `sis2` | `producao` |
+| `Si_ifrac_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Si_avsdr_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Si_avsdf_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Si_anidr_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Si_anidf_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Si_t_sis2` | `ICE@ice_sis2` | `sis2` | `producao`, `producao_veg` |
+| `Sv_a2v_01` a `Sv_a2v_20` | `ATM@atm_cap` | `veg_in_01` a `veg_in_20` | `producao_veg` |
+| `Sv_v2a_01` a `Sv_v2a_20` | `VEG@veg_synth` | `veg_out_01` a `veg_out_20` | `producao_veg` |
 
 ## 5. Rotas do mediador
 
@@ -375,6 +395,7 @@ Esquema de todas as rotas: `esmf`. Esquema, métodos e opções de uma rota pode
 | `ocn_mom6` | OCN | tripolar | grade do MOM6 |
 | `docn` | OCN | latlon | grade do DOCN, conforme o arquivo |
 | `ice_sis2` | ICE | tripolar | grade do SIS2 |
+| `veg_synth` | VEG | latlon | grade da vegetacao sintetica, a de atm_cap |
 | `atm_med` | MED | latlon | malha de fluxo do mediador, 1 grau |
 | `ocn_med` | MED | tripolar | oceano no mediador |
 
@@ -445,3 +466,5 @@ gravadores de diagnóstico do mediador e da exportação do MONAN-A escrevem
 | `Fioi_swnet_vdf` | W m-2 |   | onda curta liquida no gelo, visivel difuso | Onda curta vis. difuso (gelo) | `surface_net_downward_shortwave_flux` |
 | `Fioi_swnet_idr` | W m-2 |   | onda curta liquida no gelo, infravermelho direto | Onda curta IR direto (gelo) | `surface_net_downward_shortwave_flux` |
 | `Fioi_swnet_idf` | W m-2 |   | onda curta liquida no gelo, infravermelho difuso | Onda curta IR difuso (gelo) | `surface_net_downward_shortwave_flux` |
+| `Sv_a2v_01` a `Sv_a2v_20` | 1 |   | sintetico, da atmosfera para a vegetacao |   |   |
+| `Sv_v2a_01` a `Sv_v2a_20` | 1 |   | sintetico, da vegetacao para a atmosfera |   |   |

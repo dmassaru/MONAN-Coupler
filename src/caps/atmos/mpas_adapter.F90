@@ -21,6 +21,9 @@
 !!                       células (troca 'cap' de ATM@atm_cap para ATM@mpas):
 !!                       state_get_field_1d, cada célula com o valor da caixa
 !!                       que a contém (caixa do centro);
+!!                       (state_set_field_1d e state_get_field_1d servem
+!!                       também aos campos sintéticos da vegetação, em
+!!                       mpas_veg_exchange.F90)
 !!   state_diagnose      diagnóstico dos campos de um State no log;
 !!   find_local_field    busca do campo no State e verificações antes de
 !!                       acessar os dados.
@@ -59,6 +62,7 @@ module mpas_adapter_mod
   public :: mpas_export
   public :: mpas_create_grid
   public :: state_diagnose
+  public :: state_get_field_1d, state_set_field_1d
 
   character(len=*), parameter :: u_FILE_u = __FILE__
 
@@ -523,8 +527,7 @@ contains
 
   end subroutine state_diagnose
 
-  ! privado
-
+  ! Acesso a um campo; usado também por mpas_veg_exchange
 
   !> @brief Copia campo do ESMF_State para array Fortran 1D (células MPAS).
   !!

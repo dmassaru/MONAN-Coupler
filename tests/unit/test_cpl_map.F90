@@ -8,7 +8,8 @@
 !!               R-FASE13-23, reproduz linha a linha e na mesma ordem a
 !!               tabela de antes (exchanges_frozen.inc), em todas as colunas;
 !!               EXPORTS, escrita por grupos desde a R-FASE13-33, reproduz a
-!!               de antes (exports_frozen.inc) do mesmo modo
+!!               de antes (exports_frozen.inc) do mesmo modo; as linhas da
+!!               vegetação sintética vêm depois das de antes, no fim das duas
 !!   estrutura   nomes únicos; todo campo de EXCHANGES e de EXPORTS está
 !!               em FIELDS e todo campo de FIELDS é usado; pontos 'COMPONENTE@malha' com
 !!               malha conhecida e componente certo; condições válidas;
@@ -70,6 +71,7 @@
 !!   mpas_docn      MONAN-A e DOCN, contorno direto do oceano
 !!   datm_mom6      DATM e MOM6, sem o SIS2
 !!   datm_docn      DATM e DOCN, contorno direto do oceano
+!!   producao_veg   producao com a vegetação sintética e o máximo de campos
 !!
 !! Lacunas conhecidas (campos que partem de um ponto aonde não chegaram):
 !!   mpas_docn  MED@ocn_med So_omask: o DOCN não exporta a máscara
@@ -80,7 +82,8 @@
 !! Saída: uma linha PASSOU/FALHOU por caso e, no fim, "TODOS OS TESTES
 !! PASSARAM" ou o número de falhas; termina com código 1 se algum falhar.
 program test_cpl_map
-  use cpl_fields_mod,    only : FIELDS, cpl_field_index, cpl_field_attributes
+  use cpl_fields_mod,    only : FIELDS, cpl_field_index, cpl_field_attributes, &
+                                cpl_is_synthetic_field, VEG_FIELDS_IN, VEG_FIELDS_OUT
   use cpl_map_mod,       only : GRIDS, EXCHANGES, ROUTES, cpl_config_t, cpl_exchange_applies, &
                                 cpl_valid_conditions, cpl_route_index, cpl_grid_index, &
                                 cpl_point_component, cpl_point_grid, cpl_exchange_t
@@ -91,6 +94,7 @@ program test_cpl_map
                                  COMPONENTS, MODEL_POSITIONS, ATM_BOUNDARIES,          &
                                  BOUNDARY_CONDITIONS, config_from_values, MODEL_NAME_LEN
   use cpl_fields_mod,    only : CPL_NAME_LEN
+  use veg_config_mod,    only : MAX_VEG_FIELDS
   use med_cap_types_mod, only : MED_KEYS, MED_FIELDS
   implicit none
 
@@ -99,22 +103,23 @@ program test_cpl_map
   include 'exchanges_frozen.inc'
   include 'exports_frozen.inc'
 
-  integer, parameter :: NCFG = 5
+  integer, parameter :: NCFG = 6
   character(len=16), parameter :: CFG_NAME(NCFG) = [character(len=16) :: &
-    'producao', 'mom6_sem_sis2', 'mpas_docn', 'datm_mom6', 'datm_docn']
+    'producao', 'mom6_sem_sis2', 'mpas_docn', 'datm_mom6', 'datm_docn', 'producao_veg']
   type(cpl_config_t), parameter :: CFG(NCFG) = [            &
     !            atm     ocn     gelo    contorno
     cpl_config_t('mpas', 'mom6', 'sis2', 'med'),             &
     cpl_config_t('mpas', 'mom6', 'none', 'med'),             &
     cpl_config_t('mpas', 'docn', 'none', 'ocn'),             &
     cpl_config_t('datm', 'mom6', 'none', 'med'),             &
-    cpl_config_t('datm', 'docn', 'none', 'ocn') ]
+    cpl_config_t('datm', 'docn', 'none', 'ocn'),             &
+    cpl_config_t('mpas', 'mom6', 'sis2', 'med', MAX_VEG_FIELDS, MAX_VEG_FIELDS) ]
 
 
   !> Malhas onde um modelo produz campos, e a malha de fluxo do mediador,
   !! onde ele os calcula: pontos de partida que não precisam de chegada.
   character(len=12), parameter :: PRODUCTION(*) = [character(len=12) :: &
-    'mpas', 'datm', 'ocn_mom6', 'docn', 'ice_sis2', 'atm_med']
+    'mpas', 'datm', 'ocn_mom6', 'docn', 'ice_sis2', 'atm_med', 'veg_synth']
 
   integer :: nfailures, k
 
@@ -248,7 +253,7 @@ contains
   end subroutine check_field_attributes
 
   !> Todas as combinações dos modelos de cada posição de COMPONENTS e dos
-  !! contornos de ATM_BOUNDARIES, aceitas ou não.
+  !! contornos de ATM_BOUNDARIES, aceitas ou não, sem a vegetação.
   function all_configs() result(cs)
     type(cpl_config_t), allocatable :: cs(:)
     integer :: ia, io, ii, ib
@@ -451,6 +456,9 @@ contains
     end if
     call outcome('MODOS: configuracoes do teste aceitas; producao suportada', nerr == 0)
 
+    ! as linhas da vegetação valem com o número de campos ligado
+    cs%veg_fields_in = MAX_VEG_FIELDS
+    cs%veg_fields_out = MAX_VEG_FIELDS
     nerr = 0
     do i = 1, size(EXCHANGES)
       used = .false.
@@ -691,7 +699,7 @@ contains
 
     allocate(outbound(0), inbound(0))
     do t = 1, size(EXCHANGES)
-      if (trim(EXCHANGES(t)%via) /= 'cap') cycle
+      if (trim(EXCHANGES(t)%via) /= 'cap' .or. cpl_is_synthetic_field(EXCHANGES(t)%field)) cycle
       if (EXCHANGES(t)%src == 'ATM@mpas' .and. EXCHANGES(t)%dst == 'ATM@atm_cap') &
         outbound = [character(len=CPL_NAME_LEN) :: outbound, EXCHANGES(t)%field]
       if (EXCHANGES(t)%src == 'ATM@atm_cap' .and. EXCHANGES(t)%dst == 'ATM@mpas') &
@@ -805,15 +813,17 @@ contains
     end do
   end function options_format_ok
 
-  !> EXCHANGES expandida das passagens igual, linha a linha, à cópia congelada.
+  !> EXCHANGES expandida das passagens igual, linha a linha, à cópia
+  !! congelada; depois dela, só as linhas da vegetação sintética.
   subroutine check_frozen_exchanges()
     integer :: t, ndiff
 
     ndiff = 0
-    if (size(EXCHANGES) /= size(FROZEN_EXCHANGES)) then
+    if (size(EXCHANGES) /= size(FROZEN_EXCHANGES) + 4*MAX_VEG_FIELDS) then
       ndiff = 1
     else
-      do t = 1, size(EXCHANGES)
+      ndiff = count(.not. cpl_is_synthetic_field(EXCHANGES(size(FROZEN_EXCHANGES)+1:)%field))
+      do t = 1, size(FROZEN_EXCHANGES)
         if (EXCHANGES(t)%field  /= FROZEN_EXCHANGES(t)%field  .or. &
             EXCHANGES(t)%src    /= FROZEN_EXCHANGES(t)%src    .or. &
             EXCHANGES(t)%dst    /= FROZEN_EXCHANGES(t)%dst    .or. &
@@ -831,15 +841,17 @@ contains
                  ndiff == 0 .and. size(FROZEN_EXCHANGES) == 151)
   end subroutine check_frozen_exchanges
 
-  !> EXPORTS, escrita por grupos, reproduz linha a linha a tabela de antes.
+  !> EXPORTS, escrita por grupos, reproduz linha a linha a tabela de antes;
+  !! depois dela, só as linhas da vegetação sintética.
   subroutine check_frozen_exports()
     integer :: e, ndiff
 
     ndiff = 0
-    if (size(EXPORTS) /= size(FROZEN_EXPORTS)) then
+    if (size(EXPORTS) /= size(FROZEN_EXPORTS) + 2*MAX_VEG_FIELDS) then
       ndiff = 1
     else
-      do e = 1, size(EXPORTS)
+      ndiff = count(.not. cpl_is_synthetic_field(EXPORTS(size(FROZEN_EXPORTS)+1:)%field))
+      do e = 1, size(FROZEN_EXPORTS)
         if (EXPORTS(e)%field /= FROZEN_EXPORTS(e)%field .or. &
             EXPORTS(e)%point /= FROZEN_EXPORTS(e)%point .or. &
             EXPORTS(e)%when  /= FROZEN_EXPORTS(e)%when) then
@@ -989,10 +1001,13 @@ contains
     ok_imp_mpas = .true.; ok_exp_mpas = .true.; ok_exp_datm = .true.
     ok_imp_docn = .true.; ok_exp_docn = .true.
     do kc = 1, NCFG
+      ! com a vegetação, os campos dela vêm depois dos de antes
       call cpl_arrivals('ATM@atm_cap', .true., CFG(kc), '', names)
-      ok_imp_mpas = ok_imp_mpas .and. same_list(names, mpas_imp_names)
+      ok_imp_mpas = ok_imp_mpas .and. same_list_and_veg(names, mpas_imp_names, &
+        VEG_FIELDS_OUT(1:CFG(kc)%veg_fields_out))
       call cpl_exports('ATM@atm_cap', CFG(kc), '', names)
-      ok_exp_mpas = ok_exp_mpas .and. same_list(names, mpas_exp_names)
+      ok_exp_mpas = ok_exp_mpas .and. same_list_and_veg(names, mpas_exp_names, &
+        VEG_FIELDS_IN(1:CFG(kc)%veg_fields_in))
       call cpl_exports('ATM@datm', CFG(kc), '', names)
       ok_exp_datm = ok_exp_datm .and. same_list(names, datm_exp_names)
       call cpl_arrivals('OCN@docn', .true., CFG(kc), '', names)
@@ -1096,7 +1111,7 @@ contains
     end do
   end function all_exported
 
-  !> Campos de EXPORTS no ponto, na ordem da tabela.
+  !> Campos de EXPORTS no ponto, na ordem da tabela, sem os da vegetação.
   function exported(point) result(list)
     character(len=*), intent(in) :: point
     character(len=24), allocatable :: list(:)
@@ -1104,7 +1119,7 @@ contains
 
     allocate(list(0))
     do i = 1, size(EXPORTS)
-      if (EXPORTS(i)%point == point) list = [character(len=24) :: list, EXPORTS(i)%field]
+      if (EXPORTS(i)%point == point .and. .not. cpl_is_synthetic_field(EXPORTS(i)%field)) list = [character(len=24) :: list, EXPORTS(i)%field]
     end do
   end function exported
 
@@ -1141,6 +1156,14 @@ contains
       end if
     end do
   end function same_list
+
+  !> A lista a é a lista b seguida dos campos veg da vegetação.
+  logical function same_list_and_veg(a, b, veg) result(ok)
+    character(len=*), intent(in) :: a(:), b(:), veg(:)
+
+    ok = size(a) == size(b) + size(veg)
+    if (ok) ok = same_list(a(1:size(b)), b) .and. same_list(a(size(b)+1:), veg)
+  end function same_list_and_veg
 
   logical function valid_point(point)
     character(len=*), intent(in) :: point
