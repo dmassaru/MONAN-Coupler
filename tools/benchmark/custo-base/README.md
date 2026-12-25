@@ -283,7 +283,7 @@ O modelo de dinâmica de vegetação ainda não está definido. O C2 mede o cust
 
 - a atmosfera exporta `veg_fields_in` campos pela rotina de média em caixas de 1° que usa nos campos reais;
 - o componente gasta `veg_load` iterações de cálculo por célula e devolve `veg_fields_out` campos, cópias dos que recebeu;
-- na troca seguinte, a atmosfera importa esses campos pelo caminho dos campos reais (reunião no PET 0, difusão e interpolação para as células) e os **descarta**. A física não os vê, e os resultados não mudam.
+- na troca seguinte, a atmosfera importa esses campos pelo caminho dos campos reais (reunião no PET 0, difusão a todos os PETs e, em cada célula, o valor da caixa de 1° em que ela está) e os **descarta**. A física não os vê, e os resultados não mudam.
 
 O componente roda nos PETs da atmosfera, logo depois dela, como rodaria um modelo de superfície. O número total de PETs continua 152.
 
@@ -292,6 +292,8 @@ O componente roda nos PETs da atmosfera, logo depois dela, como rodaria um model
 | Quanto custa acrescentar o componente? | tabela 1 de `custo_veg.md`: cap, conectores e carga, em separado |
 | O custo do cap cresce em proporção ao número de campos? | tabela 2: reta T(n) = a + b·n ajustada a 1, 6, 12 e 20 campos. Proporcional se *a* é desprezível diante de *b·n* |
 | O que muda quando o oceano deixa de ser o mais lento? | tabela 3: com a carga, ATM + VEG passa do oceano, e o custo que ficava escondido na espera aparece no tempo total |
+
+A origem dos valores e a conta da carga estão na seção 9.6.
 
 **O que o C2 não responde:** o custo da física de um modelo real, o efeito científico da vegetação e o custo de levá-la para dentro do MONAN-A.
 
@@ -375,3 +377,52 @@ Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simula
 3. **Quem é o mais lento decide o que aparece.** Com o oceano mais lento, C2 − C1 fica dentro da variação entre repetições de C1 (2,8 s). Com ATM + VEG mais lento, o tempo total sobe quase o que ATM + VEG passa do oceano.
 
 A exportação é cara porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem (`ordered_sum_bcast`, `mpas_cell_binning.F90`).
+
+### 9.6 Como os dados sintéticos são gerados e qual é a conta da carga
+
+Não há arquivo de dados nem gerador de números. Os campos são cópias de variáveis que o MONAN-A acabou de calcular, e a carga é uma conta artificial, sem processo biológico.
+
+**1. Campos de ida** (`sample_member`, `src/caps/atmos/mpas_veg_exchange.F90`). O campo *k* recebe uma de quatro variáveis de superfície, em rodízio:
+
+| `mod(k − 1, 4)` | Campos | Variável do MONAN-A | Unidade |
+| ---: | --- | --- | --- |
+| 0 | 1, 5, 9, 13, 17 | temperatura a 2 m (`t2m`) | K |
+| 1 | 2, 6, 10, 14, 18 | umidade específica a 2 m (`q2m`) | kg/kg |
+| 2 | 3, 7, 11, 15, 19 | vento zonal a 10 m (`u10`) | m/s |
+| 3 | 4, 8, 12, 16, 20 | vento meridional a 10 m (`v10`) | m/s |
+
+Os valores são reais e mudam no espaço e a cada troca, mas se repetem: com 20 campos, há só 4 conteúdos distintos. No dicionário de campos, eles aparecem como adimensionais (unidade `1`), com os nomes `Sv_a2v_01` a `Sv_a2v_20`, porque nenhum tem significado próprio. Uma variável que o modelo não forneça vira zero.
+
+**2. Caminho até o VEG.** Cada campo sai das células próprias do PET, sem halo, pela rotina dos campos reais (`state_set_field_1d` e `map_cells_to_regular_grid`): média das células de cada caixa de 1° e preenchimento das caixas vazias com a média das vizinhas. O conector `MPAS-TO-VEG` leva o resultado a uma grade igual (360 × 180, a mesma divisão entre PETs), com interpolação bilinear. Como as duas grades coincidem, o valor não muda. O custo dessa etapa é o mesmo de um campo real, porque não depende dos valores.
+
+**3. A carga** (`relax`, `src/caps/veg/veg_synthetic_load.F90`). Em cada caixa da grade, com *x* igual ao valor do primeiro campo de ida (temperatura a 2 m), `veg_load` passos de:
+
+```
+estado = x                                          (valor inicial)
+d      = x − estado
+estado = estado + 0,01 · d / (1 + d²)               (repetido veg_load vezes)
+```
+
+É uma relaxação não linear do estado em direção a *x*. Como o estado começa em *x*, *d* é sempre zero e o resultado é igual à entrada: a conta só gasta tempo, e isso é proposital, para que a saída não dependa da carga.
+
+- **Onde:** em todas as caixas da grade, sobre terra e sobre oceano. Com 128 PETs, a divisão é de 16 × 8 blocos, de 484 a 529 caixas por PET. A carga é quase igual entre os PETs (diferença de até 9 %).
+- **Quantas vezes:** uma por troca, qualquer que seja o número de campos.
+- **Por que o compilador não a elimina:** cada passo usa o resultado do anterior, e o estado final é exportado. Pelas regras de ponto flutuante, o compilador não pode supor que `x − x` seja zero (não é, para NaN ou infinito), a menos que se use `-ffast-math`, que o projeto não usa. A medida confirma: o tempo cresce com `veg_load`.
+- **Como os 700 000 foram escolhidos:** pelo tempo, não por um modelo de vegetação. Queria-se passar com folga dos 30 s por dia que a atmosfera espera pelo oceano. A 5,8 ns por passo, medidos fora da Jaci, a previsão era de 49 s por dia. Na Jaci foram 58,9 s, cerca de 6,6 ns por passo no PET com 529 caixas.
+
+**4. Campos de volta** (`update_export`, `src/caps/veg/VEG_synthetic_cap.F90`). O campo de volta *k* é a cópia do campo de ida `mod(k − 1, n_ida) + 1`. Se há mais campos de volta que de ida, a lista de ida recomeça: com 3 de ida e 7 de volta, a volta traz 1, 2, 3, 1, 2, 3, 1. Se há menos, os últimos de ida não voltam. Na primeira troca, a atmosfera recebe zeros, o valor inicial da exportação do VEG.
+
+O descarte acontece em `mpas_veg_import` (`mpas_veg_exchange.F90`): os valores chegam às células num vetor local (`discarded`), que é apagado ao fim da rotina. Eles nunca são copiados para o contorno do MONAN-A (`atm_bnd`).
+
+**5. O que isso não representa**
+
+| Vegetação real | C2 |
+| --- | --- |
+| fotossíntese, transpiração, carbono, fenologia, dinâmica de população | nenhum processo; uma conta repetida |
+| recebe radiação, precipitação, CO₂ e estado do solo | recebe temperatura, umidade e vento, repetidos |
+| devolve albedo, rugosidade, índice de área foliar e fluxos, que mudam a atmosfera | devolve cópias, descartadas; não há retroação |
+| calcula só sobre terra, com custo que varia com o tipo de vegetação, a hora e a estação | calcula em todas as caixas, com custo uniforme e constante |
+| guarda estado entre passos, lê condições iniciais, grava reinício e saídas | sem memória entre trocas, sem entrada nem saída de arquivos |
+| usa muita memória, com vários tipos de planta e camadas de solo por célula | usa um valor por caixa, que cabe na memória cache |
+
+Por isso, os tempos do cap e dos conectores valem para um modelo real que troque o mesmo número de campos nessa grade. O tempo da carga não é estimativa do custo de uma vegetação real: serve só para mostrar o que acontece quando ATM + VEG passa a ser o mais lento.
