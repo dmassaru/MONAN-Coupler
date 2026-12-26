@@ -215,7 +215,7 @@ if [[ -n "${PBS_O_WORKDIR:-}" ]]; then
   DT_ATM=$(_nuopc_get     dt_atm)
 
   # ── Acoplamento: eixo temporal × eixo espacial (para o banner do job) ───────
-  # Sem estas duas chaves no log do job, um tempo de parede anotado hoje é
+  # Sem estas duas chaves no log do job, um tempo de execução anotado hoje é
   # ambíguo depois: 2176 PETs podem ser shared ou split, sequential ou
   # concurrent, e as quatro combinações têm custos bem diferentes.
   CM_JOB=$(_nuopc_pet coupling_mode); CM_JOB="${CM_JOB:-sequential}"
@@ -261,7 +261,7 @@ if [[ -n "${PBS_O_WORKDIR:-}" ]]; then
   fi
 
   # ── Procedência do build ───────────────────────────────────────────────────
-  # Sem estas linhas, um tempo de parede anotado hoje não é reproduzível depois:
+  # Sem estas linhas, um tempo de execução anotado hoje não é reproduzível depois:
   # não há como saber qual revisão do código nem qual ESMF produziram o número.
   # Tudo é tolerante a ausência: fora de um clone git, ou sem esmf.mk, o campo
   # vira "?" em vez de quebrar o job.
@@ -674,7 +674,7 @@ Exemplo sequential+split (MOM6 com LAYOUT pequeno, sem lag de 1 passo):
   # nuopc.input: coupling_mode=sequential, pet_layout=split,
   #              atm_pet_count=2048, ocn_pet_count=128
   bash run_esmApp.jaci -n 2176 --check
-  # Não reduz tempo de parede: ATM e OCN não se sobrepõem. Serve para
+  # Não reduz tempo de execução: ATM e OCN não se sobrepõem. Serve para
   # decompor MPAS e MOM6 em tamanhos muito diferentes.
 
 Saídas:
@@ -964,7 +964,7 @@ if [[ "${PET_LAYOUT}" == "split" ]]; then
   printf "  %-8s: partição METIS dimensionada por atm_pet_count = %s (não por -n = %s)\n" \
     "INFO" "${MPAS_NPART}" "${NPES}"
   if [[ "${COUPLING_MODE}" == "sequential" ]]; then
-    printf "  %-8s: sequential+split não reduz tempo de parede (ATM e OCN não se sobrepõem);\n" "INFO"
+    printf "  %-8s: sequential+split não reduz tempo de execução (ATM e OCN não se sobrepõem);\n" "INFO"
     printf "  %-8s: o ganho é decompor MPAS e MOM6 em tamanhos diferentes, sem lag de 1 passo.\n" ""
   fi
 else
@@ -1255,7 +1255,7 @@ echo "--- Topologia de nós (multi-nó) ---"
 printf "  %-8s: %s  →  %s PETs\n" "TOPO" "${TOPO_DESC}" "${NPES}"
 printf "  %-8s: %s\n" "PLACE" "${PLACE}"
 printf "  %-8s: %s\n" "MEM"   "${MEM_DESC}"
-# Regime de ocupação do core. Sem esta linha, um tempo de parede registrado hoje
+# Regime de ocupação do core. Sem esta linha, um tempo de execução registrado hoje
 # é ambíguo daqui a alguns meses: 512 PETs podem ter sido 2 nós ou 1 nó com SMT.
 if [[ "${PPN}" -gt "${PPN_PHYS}" ]]; then
   printf "  %-8s: SMT ATIVO - %s ranks em %s cores físicos (%s por core)\n" \

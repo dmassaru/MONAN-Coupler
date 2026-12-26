@@ -326,7 +326,7 @@ primeiro descartado, malha `x1.40962`, `coupling_mode = 'sequential'` com
 `pet_layout = 'shared'`, fila `pesqextra`. Sem componente de gelo.
 
 **Atenção ao confundimento.** Com o mesmo número de PETs, B usa metade dos nós
-e, portanto, metade dos cores físicos. O *wall-clock time* de B seria 2,00 vezes
+e, portanto, metade dos cores físicos. O tempo de execução (*wall-clock time*) de B seria 2,00 vezes
 o de A ainda que o SMT fosse perfeitamente neutro. O efeito atribuível ao SMT é
 o excesso sobre esse fator, e por isso a grandeza comparável é o custo em
 **nó vezes segundo por passo**.
@@ -663,7 +663,7 @@ maiores, e repetir a medição do SMT sempre que a máquina ou o código mudarem
 | `split`       | Valor de `pet_layout`: cada componente num bloco disjunto de PET. Gera `select` heterogêneo. |
 | `coupling_mode` | Eixo **temporal** do `&nuopc_petlayout`. Decide **quando** cada componente avança. Não altera a topologia de nós. |
 | `sequential`  | Valor de `coupling_mode`: os componentes avançam um de cada vez dentro do passo. |
-| `concurrent`  | Valor de `coupling_mode`: os componentes avançam ao mesmo tempo. Exige blocos disjuntos para render tempo de parede. |
+| `concurrent`  | Valor de `coupling_mode`: os componentes avançam ao mesmo tempo. Exige blocos disjuntos para render tempo de execução. |
 | ATM/OCN/ICE/MED | Componentes: atmosfera (MPAS-A), oceano (MOM6), gelo marinho (SIS2) e mediador (fluxos *bulk*). |
 | `ice_model` (`&nuopc_mode`; chave antiga `use_sis2_dynamic`) | `'sis2'` liga o componente de gelo. Em `split` exige `ice_pet_count` explícito, e o `select` ganha um terceiro bloco. |
 

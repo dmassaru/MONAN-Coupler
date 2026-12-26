@@ -7,7 +7,7 @@ MONAN-A 2.0 (MPAS 8.3.1) x MOM6 + SIS2, NUOPC/ESMF 8.9.1.
 Lê os resultados dos dois experimentos montados por prepara-experimentos.sh:
 
   C0  MONAN-A sozinho: tabela de timers do MPAS (log.atmosphere.0000.out) e
-      o tempo de parede do mpiexec (logs/c0_run.log).
+      o tempo de execução do mpiexec (logs/c0_run.log).
   C1  acoplado, com ESMF_RUNTIME_PROFILE=ON: ESMF_Profile.summary (tempo de
       cada fase de componente e de conector, resumido sobre os PETs), os
       logs por PET (lidos pelo analisa_balanceamento_pets.py), o relatório
@@ -34,8 +34,8 @@ Decomposição do custo (ver README.md, seção 4):
   custo por campo (estimado) = custo do conector / campos do conector
   custo computacional        = Run x PETs do componente (PET.s)
 
-O componente mais lento em tempo de parede (o que faz os outros esperarem)
-não é necessariamente o mais caro em PET.s: com 128 + 20 + 4, a atmosfera
+O componente mais lento em tempo de execução (o que faz os outros esperarem)
+não é necessariamente o de maior custo computacional, em PET.s: com 128 + 20 + 4, a atmosfera
 custa cerca de cinco vezes o oceano em PET.s, mas o oceano, com 20 PETs,
 termina o passo depois dela (docs/uso-analisa-balanceamento.md, seção 9.1).
 
@@ -536,7 +536,7 @@ def campos_por_conector(logdir: Path) -> Dict[str, List[str]]:
 
 
 # ---------------------------------------------------------------------------
-# C0: timers do MPAS e tempo de parede
+# C0: timers do MPAS e tempo de execução
 # ---------------------------------------------------------------------------
 # Tabela impressa pelo mpas_timer no fim de log.atmosphere.0000.out:
 #   "  1 total time       123.45678     1   ...  "
@@ -809,7 +809,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # ---- C1: tempos de referência
     comp_atm = next((r for r in linhas_comp if r["comp"].upper() in ("MPAS", "ATM")), None)
     comp_med = next((r for r in linhas_comp if r["comp"].upper() == "MED"), None)
-    # Região mais externa ([ESMF]): tempo de parede do esmApp entre
+    # Região mais externa ([ESMF]): tempo de execução do esmApp entre
     # ESMF_Initialize e ESMF_Finalize, no PET mais lento.
     drv = next((r for r in regioes if r.profundidade == 0), None)
     run_atm_c1 = comp_atm["run_s"] if comp_atm else bal.get("atm_total_s")
@@ -929,14 +929,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     L.append(f"| C1 − C0: sobrecusto do acoplamento | {fmt(decomp['sobrecusto_acoplamento_s'])} | `[ESMF]` de C1 − tempo total de C0 |")
     L.append("")
     if decomp.get("gargalo_c1"):
-        L.append(f"Componente mais lento em tempo de parede em C1 (o que faz os outros "
+        L.append(f"Componente mais lento em tempo de execução (wall-clock time) em C1 (o que faz os outros "
                  f"esperarem, segundo o analisa_balanceamento_pets.py): "
                  f"**{decomp['gargalo_c1'].upper()}**; fração do tempo em que a atmosfera "
                  f"fica parada: {fmt((decomp.get('atm_parada_frac') or 0) * 100, 1)} %.\n")
     if decomp.get("mais_caro_c1"):
-        L.append(f"Componente mais caro em custo computacional (Run × PETs, seção 2): "
-                 f"**{decomp['mais_caro_c1'].upper()}**. O mais lento e o mais caro podem "
-                 f"diferir: o tempo de parede depende de quantos PETs cada componente "
+        L.append(f"Componente de maior custo computacional (Run × PETs, seção 2): "
+                 f"**{decomp['mais_caro_c1'].upper()}**. O mais lento e o de maior custo podem "
+                 f"diferir: o tempo de execução depende de quantos PETs cada componente "
                  f"recebeu.\n")
     L.append(f"Log do MPAS: C0, {sit_timers_c0}; C1, {sit_timers_c1}. Os dois "
              "experimentos devem ter o mesmo número de passos (S1).\n")

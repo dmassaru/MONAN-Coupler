@@ -29,14 +29,14 @@ Ele não executa nada. É pós-processamento de logs de execuções que você j�
 
 Este é o ponto central, e ler os números sem entendê-lo leva à conclusão errada.
 
-Com o mesmo número de PETs, B usa **metade dos nós** de A e, portanto, metade dos cores físicos. O tempo de parede de B seria duas vezes o de A mesmo que o SMT fosse perfeitamente neutro. A razão bruta B/A não isola o SMT: ela mistura o efeito do SMT com o simples fato de haver menos hardware.
+Com o mesmo número de PETs, B usa **metade dos nós** de A e, portanto, metade dos cores físicos. O tempo de execução (*wall-clock time*) de B seria duas vezes o de A mesmo que o SMT fosse perfeitamente neutro. A razão bruta B/A não isola o SMT: ela mistura o efeito do SMT com o simples fato de haver menos hardware.
 
 O que isola o SMT é o **excesso sobre esse fator**. Por isso o script normaliza pelo número de nós e reporta o custo em nó vezes segundo por passo, que é a grandeza comparável entre as duas configurações e a que aparece na contagem de node-hours.
 
 O relatório separa explicitamente as duas leituras:
 
 ```
-  1) TEMPO DE PAREDE (time-to-solution)
+  1) TEMPO DE EXECUCAO (time-to-solution)
      B/A = ... Como B usa 2/1 do hardware de A, o fator
      seria 2.00 mesmo com SMT neutro. Este numero NAO isola o SMT.
 
@@ -146,7 +146,7 @@ Erros interrompem a comparação e o script sai com código 1. Avisos seguem par
 
 O bloco final tem três partes.
 
-A primeira é o tempo de parede, com o lembrete de que ele não isola o SMT.
+A primeira é o tempo de execução, com o lembrete de que ele não isola o SMT.
 
 A segunda é o custo de máquina, com a incerteza calculada de duas formas: soma linear dos erros relativos, que é conservadora, e soma em quadratura, que assume independência entre as rodadas. O script classifica o resultado em quatro faixas:
 
@@ -159,7 +159,7 @@ A segunda é o custo de máquina, com a incerteza calculada de duas formas: soma
 
 Trate INCONCLUSIVO e MARGINAL como o que são: o experimento não decidiu. Citar um número dessas faixas como se fosse resultado é o modo mais fácil de transformar ruído em conclusão.
 
-A terceira parte é a decisão sobre o padrão de PETs por nó. Ela pode divergir das anteriores, e isso não é contradição: se A for mais rápido em tempo de parede mas o SMT reduzir o custo de máquina, a escolha depende de qual é o recurso escasso, prazo ou cota de node-hours.
+A terceira parte é a decisão sobre o padrão de PETs por nó. Ela pode divergir das anteriores, e isso não é contradição: se A for mais rápido em tempo de execução mas o SMT reduzir o custo de máquina, a escolha depende de qual é o recurso escasso, prazo ou cota de node-hours.
 
 O relatório fecha lembrando que B usa metade dos nós e, portanto, metade da memória agregada. Um encerramento por falta de memória em B, com código 137, é resultado da medição, não erro de configuração.
 

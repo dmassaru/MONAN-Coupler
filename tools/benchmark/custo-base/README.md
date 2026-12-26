@@ -14,7 +14,7 @@ Antes de medir quanto custaria acrescentar um modelo de dinâmica de vegetação
 | **C0** | MONAN-A sozinho (`atmosphere_model` autônomo, sem acoplador) | 128 | quanto custa a atmosfera sem nenhum acoplamento? |
 | **C1** | sistema acoplado MONAN-A + MOM6 + SIS2, concorrente, `split` | 128 + 20 + 4 = 152 | quanto custa o mesmo período com o acoplamento de produção? |
 
-A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo componente mais lento em tempo de parede (hoje, o oceano; ver o quadro abaixo).
+A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo componente mais lento em tempo de execução (*wall-clock time*) (hoje, o oceano; ver o quadro abaixo).
 
 Os números de C1 servem depois de referência para o experimento com vegetação (C2), seja ela um componente novo do acoplador, seja ela parte do núcleo do MONAN-A.
 
@@ -39,13 +39,13 @@ Os números de C1 servem depois de referência para o experimento com vegetaçã
 | tempo de cálculo por componente, tempo parado e gargalo | `logs/PET*.esmApp.log` (pares `intro`/`extro`) | `tools/coupler/analisa_balanceamento_pets.py`, chamado pelo extrator |
 | campos de cada conector | relatório dos conectores no log do PET 0 (`conector MPAS -> MED: N campo(s)`, de `cpl_check.F90`) | `extrai_custo_base.py` |
 | tempo de integração do MPAS em C0 e em C1, e número de passos | linhas `Begin timestep` e `Timing for integration step` do log do MPAS do PET 0, `log.atmosphere.0000*.out` (C0: `log.atmosphere.0000.out`; C1: na V1 de 24/12/2026, `"log.atmosphere.0000.d****.out"`, com asteriscos literais). O acoplado não imprime a tabela de timers; `Timing for integration step` mede o mesmo intervalo do timer `time integration` (em volta de `atm_do_timestep`, `mpas_atm_core.F`) | `extrai_custo_base.py` |
-| tempo de parede de C0 | `logs/c0_run.log` (linha `BENCH C0 ... parede_mpiexec_s=`) | `roda-c0-mpas.sh` |
+| tempo de execução de C0 | `logs/c0_run.log` (linha `BENCH C0 ... parede_mpiexec_s=`) | `roda-c0-mpas.sh` |
 
 A decomposição que o extrator calcula:
 
 | Custo | Conta | Comentário |
 | --- | --- | --- |
-| sobrecusto total do acoplamento | região `[ESMF]` de C1 − `total time` do MPAS em C0 | as duas sem o lançamento do `mpiexec`, que só C0 mede; inclui a inicialização do MOM6 e do SIS2 e a espera pelo componente mais lento em tempo de parede (hoje, o oceano com 20 PETs) |
+| sobrecusto total do acoplamento | região `[ESMF]` de C1 − `total time` do MPAS em C0 | as duas sem o lançamento do `mpiexec`, que só C0 mede; inclui a inicialização do MOM6 e do SIS2 e a espera pelo componente mais lento em tempo de execução (hoje, o oceano com 20 PETs) |
 | custo computacional de cada componente | Run × PETs (PET·s) | mostra qual componente consome mais máquina (hoje, a atmosfera); não é o mesmo que o mais lento |
 | cap da atmosfera | Run do MPAS no PET 0 em C1 − trabalho do MPAS em C1 (integração + diagnóstico + saída, somas das linhas `Timing for ...` do log do PET 0) | binning para a grade de 1°, `inject_ocean_cells`, cópia de estados; as duas parcelas vêm do mesmo PET e da mesma rodada |
 | mediador | Run do MED em C1 | fluxos bulk NCAR, regrid interno, extrapolação |
@@ -55,7 +55,7 @@ A decomposição que o extrator calcula:
 
 **Exemplo de leitura.** Se a atmosfera em C1 tiver 82,7 s de Run no PET 0 e o log do MPAS somar 75,1 s de integração, diagnóstico e saída, o cap da atmosfera custa 82,7 − 75,1 = 7,6 s em 24 trocas, ou cerca de 0,3 s por troca (números da rep1 de 24/12/2026). O custo por campo e por troca dos conectores e das interpolações é o que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
 
-**Mais caro não é o mesmo que mais lento.** Com 128 + 20 + 4 PETs, a atmosfera levou cerca de 83 s de Run e o oceano cerca de 113 s; o gelo, 6 s. Em custo computacional, a atmosfera é de longe a mais cara: 83 s × 128 PETs ≈ 10 600 PET·s, contra 113 s × 20 PETs ≈ 2 260 PET·s do oceano. Mesmo assim, o oceano termina o passo depois dela, e a atmosfera espera cerca de 30 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de parede e o mais caro em PET·s.
+**Maior custo computacional não é o mesmo que mais lento.** Com 128 + 20 + 4 PETs, a atmosfera levou cerca de 83 s de Run e o oceano cerca de 113 s; o gelo, 6 s. A atmosfera tem, de longe, o maior custo computacional: 83 s × 128 PETs ≈ 10 600 PET·s, contra 113 s × 20 PETs ≈ 2 260 PET·s do oceano. Mesmo assim, o oceano termina o passo depois dela, e a atmosfera espera cerca de 30 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de execução e o de maior custo computacional, em PET·s.
 
 ### 2.1 Resultados na Jaci (24 e 25/12/2026)
 
@@ -376,7 +376,7 @@ Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simula
 2. **O custo do cap é proporcional ao número de campos.** A 3600 s, com quatro números de campos, R² é 0,999 ou mais e a parte fixa é desprezível. A exportação custa 0,0185 s por campo e troca, e a importação, 0,0004 s: 98 % do custo está na exportação. O valor é coerente com os campos reais: 13 exportados e 7 importados dariam 0,24 s por troca, contra 0,26 s medidos sem os diagnósticos (seção 2.1).
 3. **Quem é o mais lento decide o que aparece.** Com o oceano mais lento, C2 − C1 fica dentro da variação entre repetições de C1 (2,8 s). Com ATM + VEG mais lento, o tempo total sobe quase o que ATM + VEG passa do oceano.
 
-A exportação é cara porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem (`ordered_sum_bcast`, `mpas_cell_binning.F90`).
+A exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem (`ordered_sum_bcast`, `mpas_cell_binning.F90`).
 
 ### 9.6 Como os dados sintéticos são gerados e qual é a conta da carga
 

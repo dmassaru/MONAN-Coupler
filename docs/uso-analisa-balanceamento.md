@@ -7,7 +7,7 @@ Manual de uso de `tools/coupler/analisa_balanceamento_pets.py`, versão 14.22 (2
 
 ## 1. Para que serve
 
-Este script lê os logs ESMF de uma execução já concluída, extrai o tempo de parede gasto por cada componente (atmosfera, oceano, gelo e mediador) e sugere uma repartição de PETs que equilibre os componentes.
+Este script lê os logs ESMF de uma execução já concluída, extrai o tempo de execução (*wall-clock time*) gasto por cada componente (atmosfera, oceano, gelo e mediador) e sugere uma repartição de PETs que equilibre os componentes.
 
 Ele responde à pergunta que o `plan-layout.py` não responde: dadas as contagens que você escolheu, elas ficaram equilibradas? E, se não ficaram, quais seriam as contagens equilibradas para o mesmo total de PETs, ou para outro total?
 
@@ -15,14 +15,14 @@ A diferença entre os dois é o momento de uso. O `plan-layout.py` roda antes, s
 
 **Um exemplo do que ele revela.** Na execução de 144 PETs de 23/09/2026 (128 para a atmosfera, 8 para o oceano, 8 para o gelo), a suposição natural era que a atmosfera, com física completa em 40 962 colunas, limitasse a velocidade. O script mostrou o contrário: o oceano levava 201 s de cálculo, a atmosfera 97 s e o gelo 3,6 s. A atmosfera passava metade do tempo parada esperando o oceano. Sem a medida, o passo seguinte teria sido dar mais processadores à atmosfera, o que não aceleraria nada.
 
-**O mais lento não é o mais caro.** São duas medidas diferentes, e o script trata da primeira:
+**O mais lento não é o de maior custo computacional.** São duas medidas diferentes, e o script trata da primeira:
 
 | Medida | O que diz | Na execução de 144 PETs |
 | --- | --- | --- |
-| tempo de parede (s) | quem faz os outros esperarem | oceano: 201 s, contra 97 s da atmosfera |
+| tempo de execução (s) | quem faz os outros esperarem | oceano: 201 s, contra 97 s da atmosfera |
 | custo computacional (tempo × PETs, em PET·s) | quem consome mais máquina | atmosfera: 97 × 128 ≈ 12 400, contra 201 × 8 ≈ 1 600 do oceano |
 
-A atmosfera é cerca de oito vezes mais cara, mas divide o trabalho entre 128 PETs; o oceano, com 8, demora mais. O custo em PET·s é a base da divisão proporcional (seção 5) e aparece no relatório do benchmark (`tools/benchmark/custo-base/`).
+A atmosfera tem custo cerca de oito vezes maior, mas divide o trabalho entre 128 PETs; o oceano, com 8, demora mais. O custo em PET·s é a base da divisão proporcional (seção 5) e aparece no relatório do benchmark (`tools/benchmark/custo-base/`).
 
 ## 2. Por que somar todas as chamadas Run
 

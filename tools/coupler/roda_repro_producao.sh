@@ -253,7 +253,7 @@ info "lancando: ${RUN_CMD_ARR[*]}"
 RC_A=$?
 info "run_esmApp.jaci (A) retornou codigo ${RC_A}"
 
-# Aborto barato: se A nao gerou diag_export/, nao adianta congelar nem rodar B.
+# Aborto antecipado: se A nao gerou diag_export/, nao adianta congelar nem rodar B.
 if [[ "$(conta_export)" -eq 0 ]]; then
   echo "" >&2
   echo "ERRO: a rodada A nao gerou diag_export/monan_export_*.nc (codigo ${RC_A})." >&2
@@ -285,7 +285,7 @@ info "lancando: ${RUN_CMD_ARR[*]}"
 RC_B=$?
 info "run_esmApp.jaci (B) retornou codigo ${RC_B}"
 
-# Aborto barato: se B nao gerou diag_export/, nao ha o que comparar.
+# Aborto antecipado: se B nao gerou diag_export/, nao ha o que comparar.
 if [[ "$(conta_export)" -eq 0 ]]; then
   echo "" >&2
   echo "ERRO: a rodada B nao gerou diag_export/monan_export_*.nc (codigo ${RC_B})." >&2

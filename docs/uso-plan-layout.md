@@ -217,7 +217,7 @@ Um bloco de gelo pequeno ocupa um nó inteiro assim mesmo, por causa do `place=s
 
 Antes de decidir a contagem do gelo, vale medir. O `analisa_balanceamento_pets.py` lê os logs de uma execução e sugere as três contagens a partir do tempo medido, em vez da razão arbitrária usada aqui. Ver `docs/uso-analisa-balanceamento.md`.
 
-A sugestão daquele script pode dar uma contagem bem pequena para o gelo, porque o SIS2 costuma ser o componente mais barato e a quota proporcional o empurra para poucos PETs, região em que o custo fixo de comunicação pesa proporcionalmente mais. Trazer a contagem para cá e conferir a topologia é justamente o passo que fecha o ciclo.
+A sugestão daquele script pode dar uma contagem bem pequena para o gelo, porque o SIS2 costuma ser o componente de menor custo computacional e a quota proporcional o empurra para poucos PETs, região em que o custo fixo de comunicação pesa proporcionalmente mais. Trazer a contagem para cá e conferir a topologia é justamente o passo que fecha o ciclo.
 
 ## 10. Fluxo recomendado
 

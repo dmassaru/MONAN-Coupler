@@ -11,7 +11,7 @@ objetivo prático era decidir, com evidência e não com argumento, quantos PETs
 
 **Conclusão.** O padrão de **256 PETs por nó**, um *rank* por core físico, está
 correto. Usar as 512 CPUs lógicas torna a execução 2,22 vezes mais lenta em
-*wall-clock time*, consumindo 11,2% mais tempo de máquina.
+tempo de execução (*wall-clock time*), consumindo 11,2% mais tempo de máquina.
 
 ---
 
@@ -351,7 +351,7 @@ de todos os cores eleva o consumo e pode reduzir a frequência de turbo.
    PBS a alocar outro job ali, com disputa de memória e de banda no mesmo
    socket.
 4. **A linha `REGIME` passou a constar do banner do job**, de modo que um tempo
-   de parede registrado hoje continue interpretável depois.
+   de execução registrado hoje continue interpretável depois.
 
 ---
 
