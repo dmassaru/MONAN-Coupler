@@ -50,7 +50,7 @@ O MANIFEST da R-NOFMA-02 só se altera com `tools/dev/anota-linha-base.bash`. O 
 ## 5. Como validar e entregar uma etapa
 
 1. Conferências locais: `tools/dev/confere-tudo.bash HEAD` antes do commit (`HEAD~1` depois; `-i` quando só mudam comentários). Ver [`conferencias-locais.md`](conferencias-locais.md).
-2. Um commit, autor Daniel Massaru <dmassaru@gmail.com>, sem linhas de coautoria nem marcas de ferramentas; `git format-patch -1 --stdout > R-FASEnn-NN.patch`, com `head -1` e `md5sum` informados.
+2. Um commit, autor Daniel Massaru Katsurayama <dmassaru@gmail.com>, sem linhas de coautoria nem marcas de ferramentas; `git format-patch -1 --stdout > R-FASEnn-NN.patch`, com `head -1` e `md5sum` informados.
 3. Na Jaci, um comando por vez:
 
 ```bash

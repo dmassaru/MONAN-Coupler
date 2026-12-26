@@ -336,7 +336,7 @@ Se o passo 3 não imprimir `SEM-NOVIDADES`, o `develop` recebeu commits depois d
 
 As convenções de código estão no `README.md` (seção de convenções). Em resumo: sem BLOCK; procedimentos de módulo com `intent` em vez de procedimentos internos; interpolação só por rotas do `regrid_manager_t`; erros com `ChkErr`; constantes em `coupler_constants`; NetCDF por `nc_writer`; configuração só em `coupler_config.F90`; comentários explicam o que e por quê, o histórico fica no CHANGELOG; toda mudança validada contra a linha de base.
 
-Commits: autor Daniel Massaru <dmassaru@gmail.com>, sem linhas de coautoria nem outras marcas de ferramentas nas mensagens ou nos arquivos (decisão de 29/09/2026). As mensagens das etapas R-FASE4-01 a R-FASE8-13 foram limpas nessa data com `git filter-branch` (script avulso `remove-coautoria.bash`), sem mudar nenhum arquivo; por isso os códigos (hashes) dos commits e das tags `fase4-*` a `fase8-*` da `refactor/principal` mudaram, e o envio ao GitHub foi forçado. A cópia anterior ficou na branch local `backup/antes-sem-coautoria` da Jaci.
+Commits: autor Daniel Massaru Katsurayama <dmassaru@gmail.com>, sem linhas de coautoria nem outras marcas de ferramentas nas mensagens ou nos arquivos (decisão de 29/09/2026). As mensagens das etapas R-FASE4-01 a R-FASE8-13 foram limpas nessa data com `git filter-branch` (script avulso `remove-coautoria.bash`), sem mudar nenhum arquivo; por isso os códigos (hashes) dos commits e das tags `fase4-*` a `fase8-*` da `refactor/principal` mudaram, e o envio ao GitHub foi forçado. A cópia anterior ficou na branch local `backup/antes-sem-coautoria` da Jaci.
 
 ## 10. Para retomar o trabalho em outro ambiente
 
@@ -376,7 +376,7 @@ Com `ESMF_COMM=mpich`, o ESMF usa o `mpif90` do sistema, que no Ubuntu é o do O
 ### 10.3 Entrega de uma etapa
 
 1. Conferências locais: `tools/dev/confere-tudo.bash HEAD` antes do commit (ou `HEAD~1` depois), com `-i` quando a etapa só muda comentários.
-2. Um commit, autor Daniel Massaru <dmassaru@gmail.com>, sem linhas de coautoria nem marcas de ferramentas (seção 9).
+2. Um commit, autor Daniel Massaru Katsurayama <dmassaru@gmail.com>, sem linhas de coautoria nem marcas de ferramentas (seção 9).
 3. `git format-patch -1 --stdout > R-FASEnn-NN.patch`; informar `head -1` e `md5sum` do arquivo.
 4. Na Jaci, um comando por vez: `git am`, compilação e `valida_rodada.bash` (seção 5); com PASS, `git tag fasenn-NN-validada` e envio do ramo e da tag ao GitHub.
 5. Atualizar este documento, o CHANGELOG e, quando a etapa os afeta, o roteiro, o documento de arquitetura e o `README.md`.

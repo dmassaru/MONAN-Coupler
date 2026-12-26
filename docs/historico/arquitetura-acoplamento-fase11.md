@@ -392,7 +392,7 @@ O adaptador tem a grade do cap (`mpas_create_grid`), a exportação dos 13 campo
 As mesmas das fases 1 a 9:
 
 1. **Nenhuma etapa muda resultados.** Cada uma é validada contra a R-NOFMA-02 (73 arquivos, bit a bit) com `tools/dev/valida_rodada.bash` e recebe a tag `fase11-NN-validada`.
-2. **Um patch por etapa**, com um único commit (`R-FASE11-NN.patch`), autor Daniel Massaru, `head -1` e `md5sum` informados.
+2. **Um patch por etapa**, com um único commit (`R-FASE11-NN.patch`), autor Daniel Massaru Katsurayama, `head -1` e `md5sum` informados.
 3. **Conferências locais antes de entregar**: `confere-tudo.bash -i HEAD`, com as diferenças esperadas declaradas no CHANGELOG.
 4. **Documentação a cada etapa**: CHANGELOG, `estado-do-projeto.md`, `roteiro-codigo-limpo.md` e, nesta fase, este documento; README quando houver funcionalidade nova.
 5. **Etapas pequenas.** Uma etapa mexe num assunto; se tocar muitos módulos, divide-se.
