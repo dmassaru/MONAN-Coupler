@@ -38,7 +38,7 @@ METODOLOGIA
    com varias curtas, subestimando o custo de quem subcicla.
 
 3. ATENCAO AO CONFUNDIMENTO. Com o mesmo numero de PETs, B usa METADE dos nos
-   de A e, portanto, metade dos cores fisicos. O tempo de parede de B seria
+   de A e, portanto, metade dos cores fisicos. O tempo de execucao de B seria
    2,00x o de A mesmo que o SMT fosse perfeitamente neutro. O efeito atribuivel
    ao SMT e o EXCESSO sobre esse fator, e por isso o script normaliza pelo
    numero de nos e reporta o custo em NO x SEGUNDO por passo, que e a grandeza
@@ -392,7 +392,7 @@ def imprime(cfgA, cfgB, comps, meta, descartar, nos_a=2, nos_b=1):
     custo = (mb * nos_b) / (ma * nos_a) if ma else float("nan")
 
     barra("VEREDITO")
-    print("  1) TEMPO DE PAREDE (time-to-solution)")
+    print("  1) TEMPO DE EXECUCAO (time-to-solution)")
     print(f"     B/A = {razao:.3f}. Como B usa {nos_a}/{nos_b} do hardware de A, "
           f"o fator")
     print(f"     seria {esperado:.2f} mesmo com SMT neutro. Este numero NAO isola o SMT.")
@@ -418,10 +418,10 @@ def imprime(cfgA, cfgB, comps, meta, descartar, nos_a=2, nos_b=1):
     print()
     print("  3) DECISAO SOBRE O PADRAO")
     if razao > 1.02:
-        print(f"     A e {razao:.2f}x mais rapido em tempo de parede. Para tempo")
+        print(f"     A e {razao:.2f}x mais rapido em tempo de execucao. Para tempo")
         print("     de solucao, o padrao de 256 PET/no (PPN_PHYS) esta correto.")
     else:
-        print("     B iguala ou supera A em tempo de parede; reveja o padrao.")
+        print("     B iguala ou supera A em tempo de execucao; reveja o padrao.")
     if custo < 0.98:
         print("     Porem o SMT reduz o custo de maquina: se o gargalo for cota")
         print("     de node-hours, e nao prazo, --allow-smt pode compensar.")

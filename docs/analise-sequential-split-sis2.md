@@ -77,7 +77,7 @@ Tempo por passo no modo sequencial: soma das quatro fases. No modo concorrente: 
 
 O termo dominante do modo sequencial não é a serialização entre oceano e gelo, e sim o bloco de 8 PETs parado durante todo o avanço da atmosfera somado aos 64 PETs parados durante toda a fase oceânica. Esse termo é intrínseco ao modo e não tem correção possível sem transformá-lo em concorrente.
 
-Esta é a razão pela qual o grupo 7 do `nuopc.input` já registrava que `sequential+split` existe para contornar restrição de decomposição do MOM6 ou de memória, e não para reduzir tempo de parede.
+Esta é a razão pela qual o grupo 7 do `nuopc.input` já registrava que `sequential+split` existe para contornar restrição de decomposição do MOM6 ou de memória, e não para reduzir tempo de execução (*wall-clock time*).
 
 ## 5. Achados
 
@@ -121,7 +121,7 @@ A reordenação chegou a ser implementada e foi descartada por três motivos.
 
 O ganho é limitado ao menor entre o avanço do oceano e o do gelo. Com o SIS2 na mesma grade do MOM6 e com o mesmo número de PETs, espera-se que o gelo consuma uma fração do tempo do oceano, de modo que o ganho seria pequeno. Ele também não toca no termo dominante identificado na seção 4.
 
-O propósito declarado do modo, no grupo 7 do `nuopc.input`, não é desempenho. Otimizar tempo de parede num modo cuja razão de existir é contornar restrição de decomposição e de memória rende pouco.
+O propósito declarado do modo, no grupo 7 do `nuopc.input`, não é desempenho. Otimizar tempo de execução num modo cuja razão de existir é contornar restrição de decomposição e de memória rende pouco.
 
 A chave chama-se `sequential`. Fazer dois componentes avançarem ao mesmo tempo sem que nada na `nuopc.input` diga isso é o modo entregando comportamento que não foi pedido.
 
@@ -135,7 +135,7 @@ O `mpas_cap_config.F90` e o grupo 7 do `nuopc.input` descrevem `concurrent` como
 
 Percorrendo as duas RunSequences, em ambas os fluxos usados para avançar de `t` até `t + dt` são avaliados no estado em `t`. No modo concorrente o mediador executa ao final do passo, a partir dos estados em `t + dt`, e entrega esses fluxos no início do passo seguinte, que avança de `t + dt` em diante. É o mesmo esquema explícito do modo sequencial, com o cálculo deslocado para o outro extremo do passo.
 
-A diferença prática entre os dois modos é ocupação de PET e tempo de parede, não defasagem dos campos trocados. O único ponto em que os dois de fato divergem é o passo inicial, tratado por `InitializeDataComplete` e pelas correções B-SEQINIT-01 e B-SEQINIT-02.
+A diferença prática entre os dois modos é ocupação de PET e tempo de execução, não defasagem dos campos trocados. O único ponto em que os dois de fato divergem é o passo inicial, tratado por `InitializeDataComplete` e pelas correções B-SEQINIT-01 e B-SEQINIT-02.
 
 Convém revisar esses textos antes da próxima entrega de documentação, porque a justificativa escrita hoje leva a escolher `sequential` esperando ganho de acurácia que a implementação não oferece.
 

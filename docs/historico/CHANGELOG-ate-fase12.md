@@ -1137,7 +1137,7 @@ aproximadas (iterações de desenvolvimento, Jun a Jul 2026).
   a `concurrent`, passa a valer para qualquer split. Acrescentada validação de
   `pet_layout` desconhecido e da combinação `concurrent + shared`, ambas com
   aborto ainda no nó de login, e uma linha `ACOPL` ao banner de dentro do job:
-  sem ela, um tempo de parede anotado hoje seria ambíguo depois, já que 2176
+  sem ela, um tempo de execução (*wall-clock time*) anotado hoje seria ambíguo depois, já que 2176
   PETs podem significar quatro configurações com custos bem diferentes.
 
 - **Correção (`MED_cap.F90`): último `ESMF_VMGetGlobal` dentro de rotina de
@@ -1190,7 +1190,7 @@ aproximadas (iterações de desenvolvimento, Jun a Jul 2026).
   extrapola; `sequential + split` já fornece medidas de uma partição real); e a
   execução deixou de ser inferida quando não anunciada, porque conjuntos
   disjuntos de PETs não distinguem sequencial de concorrente, e assumir
-  concorrente faria o relatório anunciar um ganho de tempo de parede
+  concorrente faria o relatório anunciar um ganho de tempo de execução
   possivelmente inexistente.
 
 - **Documentação: `nuopc.input`, README e demais documentos sincronizados.** O
@@ -1234,7 +1234,7 @@ aproximadas (iterações de desenvolvimento, Jun a Jul 2026).
   acoplado, em onze seções: o mecanismo do SMT, a caracterização do hardware com
   os comandos e as saídas obtidas, a contabilidade das filas com a verificação
   experimental por `qsub`, a metodologia da medição, os resultados em tempo de
-  parede e em tempo de máquina, a interpretação por componente, as limitações de
+  execução e em tempo de máquina, a interpretação por componente, as limitações de
   escopo, as decisões decorrentes, o procedimento de reprodução, um glossário e
   as referências internas. Toda a aritmética das tabelas foi conferida.
 - **Novo (`run_esmApp.jaci`): `TOPO` e `REGIME` no banner de dentro do job.** As
@@ -1248,7 +1248,7 @@ aproximadas (iterações de desenvolvimento, Jun a Jul 2026).
   diretórios. As expressões do `mede_smt.py` passam a aceitar tanto `TOPO:`
   quanto `TOPO =`, cobrindo os dois formatos.
 - **Novo (`run_esmApp.jaci`): procedência do build no banner do job.** Um tempo
-  de parede anotado hoje não era reproduzível depois, por não haver registro de
+  de execução anotado hoje não era reproduzível depois, por não haver registro de
   qual revisão do código nem de qual ESMF o produziram. O banner passa a
   imprimir a revisão (`git describe --tags --always --dirty` do
   `COUPLER_ROOT`), a versão do ESMF (lida de `ESMF_VERSION_STRING` no

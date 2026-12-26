@@ -3,7 +3,7 @@
 """
 analisa_balanceamento_pets.py
 ==============================================================================
-Extrai os tempos de parede por componente (MPAS/OCN/ICE/MED) a partir dos logs
+Extrai os tempos de execução por componente (MPAS/OCN/ICE/MED) a partir dos logs
 ESMF (`logs/PET*.esmApp.log`) do sistema acoplado MONAN-A 2.0 x MOM6+SIS2, e
 sugere uma partição de PETs balanceada para o layout com split de comunicador
 (`&nuopc_petlayout`: `atm_pet_count` / `ocn_pet_count` / `ice_pet_count`).
@@ -326,7 +326,7 @@ def detect_pet_groups(
     sequential+split e concurrent+split produzem exatamente os mesmos
     conjuntos de PETs. Nesse caso a execução é reportada como indeterminada,
     em vez de assumida; assumir 'concurrent' faria o relatório anunciar um
-    ganho de tempo de parede que talvez não exista.
+    ganho de tempo de execução que talvez não exista.
 
     O conjunto do ICE volta VAZIO quando o gelo está desativado. Todo o resto
     do programa usa esse vazio como sinal de ausência do componente, e não
@@ -433,7 +433,7 @@ def summarize_component(
         run_calls[pet] = ct.run_count
         init_vals.append(ct.init_total_s)
 
-    # O tempo de parede do GRUPO é limitado pelo PET mais lento (bottleneck).
+    # O tempo de execução do GRUPO é limitado pelo PET mais lento (bottleneck).
     total_s = max(per_pet_totals.values()) if per_pet_totals else 0.0
     per_step = (total_s / n_steps) if (n_steps and n_steps > 0) else None
     init_max = max(init_vals) if init_vals else 0.0
@@ -781,7 +781,7 @@ def print_report(
             print(f"  Ganho vs. soma serial : {ganho_pct:5.1f}%  "
                   f"(max({detalhe}) vs. soma {serial:.1f} s)")
         else:
-            print(f"  Componente mais caro  : {rotulos[gargalo]}, "
+            print(f"  Componente mais lento : {rotulos[gargalo]}, "
                   f"{tempos[gargalo]:.1f} s")
             print("  Participação no tempo total (componentes não se sobrepõem):")
             for comp, rot in medidos:
@@ -966,7 +966,7 @@ def write_plot(path: Path, resumos: Dict[str, ComponentSummary],
         presentes.append(rot)
 
     ax.set_ylabel("Tempo total em Run (s)")
-    ax.set_title("Tempo de parede por PET - " + " x ".join(presentes))
+    ax.set_title("Tempo de execução por PET - " + " x ".join(presentes))
     ax.legend()
     ax.grid(axis="y", alpha=0.3)
     plt.xticks(rotation=90, fontsize=7)

@@ -110,7 +110,7 @@ A ordem importa: cada passo separa uma causa possível da seguinte.
 
 **Passo 3: o gelo sobe.** Ativar `use_sis2_dynamic = .true.` em `split` e verificar no log a linha de registro do componente ICE e a dos conectores 5 e 6. Conferir a partição de PETs anunciada.
 
-**Passo 4: o gelo em `shared`.** Combinação que não existia no PK, então não tem histórico. Vale rodar mesmo que não seja a configuração de produção, porque é o teste mais barato da reescrita do eixo espacial.
+**Passo 4: o gelo em `shared`.** Combinação que não existia no PK, então não tem histórico. Vale rodar mesmo que não seja a configuração de produção, porque é o teste de menor custo computacional da reescrita do eixo espacial.
 
 **Passo 5: o relógio avança uma vez por passo.** Conferir no log que a escrita de `monan2_import` mantém a frequência configurada, e que a simulação termina exatamente na `stop_date`. Os dois defeitos da seção 9.1 e da seção 9.4 se manifestavam aqui, e por caminhos diferentes: um acelerava o relógio, o outro encurtava o laço.
 

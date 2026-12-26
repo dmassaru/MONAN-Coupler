@@ -391,8 +391,8 @@ Sendo `P` o número de blocos e `C` o número de candidatos avaliados:
 | Modo `--target-eff` | uma execução do núcleo por valor de `p` testado |
 
 Observação: no modo `--target-eff` o `ncdump` e a soma de prefixos são refeitos a
-cada tentativa. Para grades grandes e faixas de busca amplas, essa é a etapa mais
-cara e um ponto natural de otimização futura (reutilizar o array binário entre
+cada tentativa. Para grades grandes e faixas de busca amplas, essa é a etapa de
+maior custo computacional e um ponto natural de otimização futura (reutilizar o array binário entre
 tentativas).
 
 ---

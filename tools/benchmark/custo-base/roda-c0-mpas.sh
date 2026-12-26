@@ -3,7 +3,7 @@
 # roda-c0-mpas.sh: experimento C0 do benchmark do custo base.
 #
 # Roda o MONAN-A (atmosphere_model autônomo) uma vez, sem acoplador, e grava
-# o tempo de parede do mpiexec. O tempo por fase vem da tabela de timers do
+# o tempo de execução do mpiexec. O tempo por fase vem da tabela de timers do
 # MPAS no fim de log.atmosphere.0000.out (lida por extrai_custo_base.py).
 #
 # Uso (no diretório C0 criado por prepara-experimentos.sh, nó de login):
