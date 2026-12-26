@@ -1,6 +1,6 @@
 # Estado do projeto: refatoração do MONAN-Coupler
 
-Documento de passagem, para retomar o trabalho em outra sessão ou com outra pessoa. Atualizado na R-FASE13-39 (08/10/2026): a validação passa a usar o `nuopc.input` da raiz. A seção 9, de 25/12/2026, resume o benchmark do acoplamento, feito num fork. A versão longa anterior, com o andamento etapa por etapa, está em [`historico/estado-do-projeto-ate-fase12.md`](historico/estado-do-projeto-ate-fase12.md).
+Documento de passagem, para retomar o trabalho em outra sessão ou com outra pessoa. Atualizado na R-FASE13-39 (08/10/2026): a validação passa a usar o `nuopc.input` da raiz. A seção 9, de 26/12/2026, resume o benchmark do acoplamento, feito num fork. A versão longa anterior, com o andamento etapa por etapa, está em [`historico/estado-do-projeto-ate-fase12.md`](historico/estado-do-projeto-ate-fase12.md).
 
 ## 1. O projeto
 
@@ -44,6 +44,7 @@ O que cada etapa mudou está no [`CHANGELOG.md`](CHANGELOG.md) (resumo) e em [`h
 | R-NOFMA-01 | `ea10fb6` | desligada | referência das fases 2A a 3 |
 | **R-NOFMA-02** | `fase3-03-validada` | desligada | **referência atual** (73 arquivos) |
 | BENCH-REF-7f89d92 | `7f89d92` | desligada | referência do benchmark, em `/p/projetos/gta/daniel.massaru/bench-acoplamento/baseline/` (73 arquivos) |
+| BENCH164-REF | `a9e0668` | desligada | referência do benchmark com 164 PETs (128 + 32 + 4), na mesma pasta (73 arquivos) |
 
 O MANIFEST da R-NOFMA-02 só se altera com `tools/dev/anota-linha-base.bash`. O `nuopc.input` da raiz (chaves por modelo) reproduz a R-NOFMA-02 bit a bit, conferido na rodada R-NUOPC-RAIZ (08/10/2026). Desde a R-FASE13-39, a validação usa o `nuopc.input` da raiz (`NUOPC=base` no `prepara` volta ao da linha de base). Detalhes em [`validacao-refatoracao.md`](validacao-refatoracao.md) e [`uso-linha-base.md`](uso-linha-base.md).
 
@@ -155,9 +156,10 @@ Trabalho à parte da refatoração, no fork `dmassaru/MONAN-Coupler` (ramo `deve
 | Item | Situação |
 | --- | --- |
 | regiões de tempo no perfil do ESMF (`src/shared/coupler_trace.F90`) | no mediador e no cap da atmosfera; PASS contra a BENCH-REF-7f89d92 |
-| componente sintético de vegetação (`VEG`, `&nuopc_veg`) | desligado por padrão; PASS com ele desligado e com 20 campos em cada sentido (25/12/2026) |
-| C0 e C1, custo base | medidos, três rodadas de cada |
-| C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos |
+| componente sintético de vegetação (`VEG`, `&nuopc_veg`) | desligado por padrão; PASS com ele desligado e com 20 campos em cada sentido (152 PETs, 25/12/2026); PASS com 20 campos também com 164 PETs (26/12/2026) |
+| divisão de PETs | resultados principais com 128 + 32 + 4 (164), que equilibra atmosfera e oceano; os de 152 ficam como referência |
+| C0 e C1, custo base | medidos, três rodadas de cada, com 164 e com 152 PETs |
+| C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos, com 164 e com 152 PETs |
 | modelo real de vegetação | ainda não definido |
 
 Método e resultados em [`../tools/benchmark/custo-base/README.md`](../tools/benchmark/custo-base/README.md). Instalação na Jaci: `/p/projetos/gta/daniel.massaru/bench-acoplamento/Coupler-Install/MONAN-Coupler`.

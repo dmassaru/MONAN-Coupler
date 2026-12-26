@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 Sistema acoplado MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Manual de uso de `tools/coupler/analisa_balanceamento_pets.py`, versão 14.22 (23/09/2026). Resultados de referência atualizados em 25/12/2026.
+Manual de uso de `tools/coupler/analisa_balanceamento_pets.py`, versão 14.22 (23/09/2026). Resultados de referência atualizados em 26/12/2026.
 
 ## 1. Para que serve
 
@@ -253,8 +253,9 @@ Desde a correção `B-ICE-DECOMP-01` (commit `a9e6935`), o cap do SIS2 segue a d
 | 128 + 12 + 4 | 144 | 162 s | 92 s | 43% | 200 s |
 | 128 + 20 + 4 (24/09/2026) | 152 | 117 s | 93 s | 21% | 158 s |
 | 128 + 20 + 4 (24/12/2026, média de 3) | 152 | 113 s | 83 s | 27% | 156 a 159 s |
+| **128 + 32 + 4** (26/12/2026, média de 3) | **164** | 82,8 s | 82,2 s | 1% | 120 a 121 s, só o `esmApp` |
 
-O oceano foi o gargalo em todas as medições com 144 PETs ou mais, e o tempo do job acompanhou o dele: tirar 39 s do oceano (128 + 8 + 8 para 128 + 12 + 4) tirou 34 s do job. O MOM6, nesta grade de 180 × 155 pontos, escalou com eficiência de cerca de 83% de 8 para 12 PETs e de 84% de 12 para 20. O gelo nunca passou de 6 s de cálculo, e 4 PETs bastam para ele.
+Na última linha, a duração é a da região `[ESMF]` do perfil, sem o lançamento do job; na mesma medida, a de 152 PETs deu 140 a 143 s. O oceano foi o gargalo em todas as medições com 144 e 152 PETs, e o tempo do job acompanhou o dele: tirar 39 s do oceano (128 + 8 + 8 para 128 + 12 + 4) tirou 34 s do job. O MOM6, nesta grade de 180 × 155 pontos, escalou com eficiência de cerca de 83% de 8 para 12 PETs e de 84% de 12 para 20. De 20 para 32 PETs (médias de dezembro), a eficiência foi de cerca de 85%, e o oceano alcançou a atmosfera: com 164 PETs os dois empatam, e nenhum espera pelo outro. A partir daí, mais PETs só no oceano não aceleram a rodada. O gelo nunca passou de 6 s de cálculo, e 4 PETs bastam para ele.
 
 Esses números mostram também o limite da divisão proporcional (seção 5): a estimativa linear para o oceano com 12 PETs era de cerca de 135 s, e o medido foi 162 s. A sugestão indica a direção certa, mas o tamanho do passo precisa ser confirmado por execução.
 

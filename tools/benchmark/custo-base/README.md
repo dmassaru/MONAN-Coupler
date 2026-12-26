@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.6 (25/12/2026). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), medido na Jaci em 25/12/2026, e as etapas do cap da atmosfera (seção 6 do relatório). C0 e C1 já foram medidos na Jaci, três vezes cada (24/12/2026), e os resultados estão na seção 2.1. A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
+Versão 0.6 (25/12/2026), resultados de 26/12/2026. Os testes foram repetidos na Jaci com 164 PETs (128 + 32 + 4), divisão que equilibra a atmosfera e o oceano: são os resultados principais (seções 2.1 e 9.5). Os de 152 PETs (128 + 20 + 4) ficam como referência (seções 2.2 e 9.5). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), e as etapas do cap da atmosfera (seção 6 do relatório). A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
 
 ## 1. Para que serve
 
@@ -12,9 +12,9 @@ Antes de medir quanto custaria acrescentar um modelo de dinâmica de vegetação
 | Experimento | O que roda | PETs | Pergunta |
 | --- | --- | --- | --- |
 | **C0** | MONAN-A sozinho (`atmosphere_model` autônomo, sem acoplador) | 128 | quanto custa a atmosfera sem nenhum acoplamento? |
-| **C1** | sistema acoplado MONAN-A + MOM6 + SIS2, concorrente, `split` | 128 + 20 + 4 = 152 | quanto custa o mesmo período com o acoplamento de produção? |
+| **C1** | sistema acoplado MONAN-A + MOM6 + SIS2, concorrente, `split` | 128 + 32 + 4 = 164 (referência: 128 + 20 + 4 = 152) | quanto custa o mesmo período com o acoplamento? |
 
-A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo componente mais lento em tempo de execução (*wall-clock time*) (hoje, o oceano; ver o quadro abaixo).
+A atmosfera tem o mesmo número de PETs nos dois (128). Assim a diferença entre eles não vem de outra decomposição da malha do MPAS, e sim do acoplamento: cap da atmosfera, mediador, conectores e espera pelo componente mais lento em tempo de execução (*wall-clock time*), quando há um.
 
 Os números de C1 servem depois de referência para o experimento com vegetação (C2), seja ela um componente novo do acoplador, seja ela parte do núcleo do MONAN-A.
 
@@ -24,10 +24,10 @@ Os números de C1 servem depois de referência para o experimento com vegetaçã
  C1, um passo de acoplamento (concorrente, 3600 s simulados)
  ─────────────────────────────────────────────────────────────────────►  tempo
  PET 0..127   │MED→MPAS│ MPAS: passos de config_dt + cap (binning 1°) │ ..espera... │MPAS→MED│ MED │
- PET 128..147 │MED→OCN │ OCN (MOM6)                                         │OCN→MED │ MED │
- PET 148..151 │MED→ICE │ ICE (SIS2) │ ......... espera .....................│ICE→MED │ MED │
+ PET 128..159 │MED→OCN │ OCN (MOM6)                                         │OCN→MED │ MED │
+ PET 160..163 │MED→ICE │ ICE (SIS2) │ ......... espera .....................│ICE→MED │ MED │
               └─conectores─┘                                              └conectores┘ mediador
-                                                    (o MED roda em todos os 152 PETs)
+                                                    (o MED roda em todos os 164 PETs)
 
  C0, o mesmo período
  PET 0..127   │ MPAS: passos de config_dt │ MPAS: idem │ ...
@@ -45,7 +45,7 @@ A decomposição que o extrator calcula:
 
 | Custo | Conta | Comentário |
 | --- | --- | --- |
-| sobrecusto total do acoplamento | região `[ESMF]` de C1 − `total time` do MPAS em C0 | as duas sem o lançamento do `mpiexec`, que só C0 mede; inclui a inicialização do MOM6 e do SIS2 e a espera pelo componente mais lento em tempo de execução (hoje, o oceano com 20 PETs) |
+| sobrecusto total do acoplamento | região `[ESMF]` de C1 − `total time` do MPAS em C0 | as duas sem o lançamento do `mpiexec`, que só C0 mede; inclui a inicialização do MOM6 e do SIS2 e a espera pelo componente mais lento em tempo de execução (pequena com 164 PETs, 30 s com 152) |
 | custo computacional de cada componente | Run × PETs (PET·s) | mostra qual componente consome mais máquina (hoje, a atmosfera); não é o mesmo que o mais lento |
 | cap da atmosfera | Run do MPAS no PET 0 em C1 − trabalho do MPAS em C1 (integração + diagnóstico + saída, somas das linhas `Timing for ...` do log do PET 0) | binning para a grade de 1°, `inject_ocean_cells`, cópia de estados; as duas parcelas vêm do mesmo PET e da mesma rodada |
 | mediador | Run do MED em C1 | fluxos bulk NCAR, regrid interno, extrapolação |
@@ -53,13 +53,57 @@ A decomposição que o extrator calcula:
 | por troca | custo ÷ número de chamadas | com `dt_coupling = 3600`, 24 trocas por dia |
 | por campo (estimado) | transferência do conector por troca ÷ número de campos | acréscimo no caminho crítico, com as tabelas por PET (seção 5.2); S6 |
 
-**Exemplo de leitura.** Se a atmosfera em C1 tiver 82,7 s de Run no PET 0 e o log do MPAS somar 75,1 s de integração, diagnóstico e saída, o cap da atmosfera custa 82,7 − 75,1 = 7,6 s em 24 trocas, ou cerca de 0,3 s por troca (números da rep1 de 24/12/2026). O custo por campo e por troca dos conectores e das interpolações é o que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
+**Exemplo de leitura.** Se a atmosfera em C1 tiver 82,7 s de Run no PET 0 e o log do MPAS somar 75,1 s de integração, diagnóstico e saída, o cap da atmosfera custa 82,7 − 75,1 = 7,6 s em 24 trocas, ou cerca de 0,3 s por troca (números da rep1 de 24/12/2026, com 152 PETs). O custo por campo e por troca dos conectores e das interpolações é o que permite estimar, depois, quanto custariam os campos que a vegetação traria (LAI, fração de vegetação, albedo, rugosidade, fluxos de carbono).
 
-**Maior custo computacional não é o mesmo que mais lento.** Com 128 + 20 + 4 PETs, a atmosfera levou cerca de 83 s de Run e o oceano cerca de 113 s; o gelo, 6 s. A atmosfera tem, de longe, o maior custo computacional: 83 s × 128 PETs ≈ 10 600 PET·s, contra 113 s × 20 PETs ≈ 2 260 PET·s do oceano. Mesmo assim, o oceano termina o passo depois dela, e a atmosfera espera cerca de 30 s no dia. Essa espera, e não o custo do oceano, é o que o oceano acrescenta a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de execução e o de maior custo computacional, em PET·s.
+**Maior custo computacional não é o mesmo que mais lento.** Com 128 + 32 + 4 PETs, a atmosfera e o oceano levam quase o mesmo tempo de Run, 82,2 e 82,8 s; o gelo, 6 s. Mesmo assim, a atmosfera tem, de longe, o maior custo computacional: 82,2 s × 128 PETs ≈ 10 500 PET·s, contra 82,8 s × 32 PETs ≈ 2 650 PET·s do oceano. Com 128 + 20 + 4 PETs, a diferença entre as duas medidas era mais visível: o oceano, com custo cerca de cinco vezes menor, levava 113 s, e a atmosfera (83 s) esperava por ele cerca de 30 s no dia. Essa espera, e não o custo do oceano, era o que ele acrescentava a C1 − C0. O relatório do extrator mostra as duas grandezas: o componente mais lento em tempo de execução e o de maior custo computacional, em PET·s.
 
-### 2.1 Resultados na Jaci (24 e 25/12/2026)
+### 2.1 Resultados na Jaci com 164 PETs (26/12/2026)
 
-Extrator v0.5, 1 dia simulado (2026-03-29), 144 passos de 600 s do MPAS, revisão `2fb9587` (binário igual ao da `develop` em `a9d43f4`). As três repetições passaram na comparação bit a bit com a linha de base `BENCH-REF-7f89d92`. Média das três repetições, com a amplitude entre parênteses, em segundos:
+Resultado principal do benchmark: 128 PETs para a atmosfera, 32 para o oceano e 4 para o gelo. Com essa divisão, a atmosfera e o oceano levam quase o mesmo tempo (82,2 e 82,8 s), e a espera entre eles quase desaparece. Os resultados anteriores, com 152 PETs, estão na seção 2.2, como referência.
+
+Extrator v0.6, 1 dia simulado (2026-03-29), 144 passos de 600 s do MPAS, binário da `develop` em `a9e0668`. A rodada piloto passou na comparação bit a bit com a linha de base `BENCH164-REF`, criada para esse total de PETs. Média de três repetições, com a amplitude entre parênteses, em segundos:
+
+| Grandeza | Valor (s) |
+| --- | ---: |
+| C0: `total time` do MPAS | 77,18 (0,12) |
+| C1: região `[ESMF]` | 120,48 (0,99) |
+| C1 − C0 (+56 %) | 43,29 (0,90) |
+| Run da atmosfera (MPAS) | 82,25 (0,21) |
+| Run do oceano (MOM6) | 82,82 (2,16) |
+| espera pelo oceano (Run OCN − Run MPAS) | 0,6 |
+| inicialização a mais (estimativa por diferença) | ≈ 32,4 |
+| cap da atmosfera | 7,46 (0,16) |
+| mediador | 2,74 (0,03) |
+| transferência nos conectores | 0,13 (0,01) |
+
+Frequência de troca (uma rodada de cada, C0 da rep1):
+
+| `dt_coupling` | C1 (s) | C1 − C0 (s) | Cap (s) | Mediador (s) | Run MPAS (s) | Run OCN (s) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3600 (média) | 120,5 | 43,3 | 7,5 | 2,7 | 82,2 | 82,8 |
+| 1800 | 128,0 | 50,7 | 14,5 | 4,9 | 89,2 | 81,9 |
+| 600 | 176,7 | 99,5 | 42,9 | 13,6 | 117,7 | 124,3 |
+| 600, sem diagnósticos | 165,8 | 88,5 | 37,6 | 3,7 | 113,2 | 124,5 |
+
+Como ler:
+
+- **A inicialização é a maior parcela de C1 − C0.** São cerca de três quartos do sobrecusto de uma rodada de 1 dia, pagos uma vez por rodada. Numa rodada de vários dias, o seu peso diminui.
+- **Com troca a cada 1800 s, o total sobe 7,5 s.** A atmosfera, com o cap, passa a ser a mais lenta, e o custo do cap aparece no total. Com 152 PETs, ele cabia na espera pelo oceano.
+- **Com troca a cada 600 s, o total sobe 56 s.** A maior parte vem do oceano (+41 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e do mediador (+11 s). O cap sobe 35 s, mas a atmosfera ainda termina 6,5 s antes do oceano. O `c1-600` do C2, com a mesma configuração, deu 174,4 s, 2,3 s a menos.
+- **Sem os diagnósticos**, cada troca custa cerca de 0,26 s no cap e 0,025 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
+- **O trabalho do cap se repete por campo** (importação: `FieldGather` e `VMBroadcast` por campo; exportação: dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0182 s na exportação e 0,0004 s na importação, por campo e por troca.
+
+Os diagnósticos têm três chaves, todas ligadas na linha de base (desligá-las muda a comparação bit a bit dos arquivos):
+
+| Escrita | Chave | Arquivo |
+| --- | --- | --- |
+| `diag_export/` (cap da atmosfera) | `write_netcdf` em `&nuopc_netcdf` | `nuopc.input` |
+| `monan2_import` (cap da atmosfera) | `write_import_diag` em `&nuopc_docn` | `nuopc.input` |
+| `diag_import/mom6_import_*.nc` (mediador, `MED:write_import_fields`) | `write_import_diag` em `&mom6_output` | `mom6_output.nml` |
+
+### 2.2 Referência com 152 PETs (24 e 25/12/2026)
+
+Divisão 128 + 20 + 4, a do `nuopc.input` do repositório. Extrator v0.5, revisão `2fb9587`, três repetições com PASS contra a `BENCH-REF-7f89d92`. Média e amplitude, em segundos:
 
 | Grandeza | Valor (s) |
 | --- | ---: |
@@ -81,30 +125,27 @@ Frequência de troca (uma rodada de cada, C0 da rep1):
 | 600 | 207,7 | 130,0 | 43,5 | 15,1 | 49,0 |
 | 600, sem diagnósticos | 193,6 | 115,9 | 37,7 | 2,8 | 52,9 |
 
-Como ler:
+O que mudou de 152 para 164 PETs, a 3600 s:
 
-- Com troca a cada 1800 s, o custo a mais cabe na espera pelo oceano, e o total quase não muda.
-- Com troca a cada 600 s, o total sobe 66 s: o oceano (+54 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e o mediador (+12 s). O cap sobe 36 s, mas esse aumento fica dentro da espera pelo oceano.
-- Sem os diagnósticos, cada troca custa cerca de 0,26 s no cap e 0,02 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
-- O trabalho do cap se repete por campo (importação: `FieldGather` e `VMBroadcast` por campo; exportação: dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0185 s na exportação e 0,0004 s na importação, por campo e por troca.
+| Grandeza | 152 PETs | 164 PETs |
+| --- | ---: | ---: |
+| C1 (s) | 141,3 | 120,5 (−15 %) |
+| C1 × PETs (PET·s) | ≈ 21 500 | ≈ 19 800 (−8 %) |
+| C1 − C0 | +81 % | +56 % |
+| espera pelo oceano (s) | 30,5 | 0,6 |
+| inicialização do OCN (s) | ≈ 22 | ≈ 30 |
 
-Os diagnósticos têm três chaves, todas ligadas na linha de base (desligá-las muda a comparação bit a bit dos arquivos):
-
-| Escrita | Chave | Arquivo |
-| --- | --- | --- |
-| `diag_export/` (cap da atmosfera) | `write_netcdf` em `&nuopc_netcdf` | `nuopc.input` |
-| `monan2_import` (cap da atmosfera) | `write_import_diag` em `&nuopc_docn` | `nuopc.input` |
-| `diag_import/mom6_import_*.nc` (mediador, `MED:write_import_fields`) | `write_import_diag` em `&mom6_output` | `mom6_output.nml` |
+Com 12 PETs a mais no oceano, a rodada termina antes e ainda consome menos PET·s, nos mesmos 3 nós. A inicialização do oceano ficou cerca de 8 s mais longa; a causa não foi investigada.
 
 ## 3. Como usar
 
-Requisitos: um experimento acoplado que já roda na Jaci (o diretório de produção de 152 PETs), um `atmosphere_model` compilado com o alvo autônomo e `PRECISION=double` (o mesmo usado por `tools/atmos/roda-repro-mpas-standalone.sh`), a partição `x1.*.graph.info.part.128` e Python 3.7 ou mais novo.
+Requisitos: um experimento acoplado que já roda na Jaci, com `atm_pet_count = 128`, `ocn_pet_count = 32` e `ice_pet_count = 4` no `nuopc.input` (o do repositório traz 20 PETs para o oceano, total de 152), um `atmosphere_model` compilado com o alvo autônomo e `PRECISION=double` (o mesmo usado por `tools/atmos/roda-repro-mpas-standalone.sh`), a partição `x1.*.graph.info.part.128` e Python 3.7 ou mais novo.
 
 **Passo 1. Montar os dois diretórios.** Não altera o diretório da base.
 
 ```bash
 B=$COUPLER_ROOT/tools/benchmark/custo-base
-bash $B/prepara-experimentos.sh --base /caminho/exp-152 --dest bench-custo-base \
+bash $B/prepara-experimentos.sh --base /caminho/exp-164 --dest bench-custo-base \
      --exe-c0 /caminho/MONAN-Model/atmosphere_model
 ```
 
@@ -123,10 +164,12 @@ Gera `c0-mpas.pbs` (1 nó exclusivo, 128 ranks, mesmos módulos do `run_esmApp.j
 
 ```bash
 cd ../C1
-bash $B/roda-c1-perfil.sh -n 152
+bash $B/roda-c1-perfil.sh -n 164
 ```
 
-Chama o `run/run_esmApp.jaci` sem alterá-lo. O `.pbs` que ele gera só repassa ao job as variáveis de `#PBS -v`; por isso o `roda-c1-perfil.sh` põe à frente no `PATH` um intermediário, `shim/qsub`, que insere no `.pbs` os `export ESMF_RUNTIME_PROFILE=ON` e `ESMF_RUNTIME_PROFILE_OUTPUT="TEXT SUMMARY"` antes de chamar o `qsub` verdadeiro. O bloco inserido fica marcado com `# BENCH-PERFIL` no `esmApp-integrado.pbs`, para conferência.
+O valor de `-n` é a soma dos PETs do `nuopc.input` (164; com a divisão do repositório, 152). Com total diferente de 152, o `prepara-experimentos.sh` escreve um aviso, que aqui é esperado.
+
+O script chama o `run/run_esmApp.jaci` sem alterá-lo. O `.pbs` que ele gera só repassa ao job as variáveis de `#PBS -v`; por isso o `roda-c1-perfil.sh` põe à frente no `PATH` um intermediário, `shim/qsub`, que insere no `.pbs` os `export ESMF_RUNTIME_PROFILE=ON` e `ESMF_RUNTIME_PROFILE_OUTPUT="TEXT SUMMARY"` antes de chamar o `qsub` verdadeiro. O bloco inserido fica marcado com `# BENCH-PERFIL` no `esmApp-integrado.pbs`, para conferência.
 
 **Passo 4. Extrair o custo.**
 
@@ -187,7 +230,7 @@ As etapas só locais (`zero_med_fluxes`, `ice_fraction_without_sis2`, `apply_nat
 
 ### 5.2 Transferência e espera nos conectores
 
-No modo concorrente, o mediador ocupa os 152 PETs, e todo conector envolve todos eles. Um PET que termina o seu componente antes entra no conector seguinte e fica parado até a origem entregar os dados, e o perfil do ESMF conta essa parada como tempo do conector. Na rodada 3 de 23/12/2026, o `MPAS-TO-MED` levou 0,006 s no PET 0 (atmosfera, que chega com os dados prontos) e 83,7 s no PET 148 (gelo, que terminou cedo e esperou a atmosfera); o `OCN-TO-MED`, 0,003 s no PET 137 (oceano) e 28,2 s no PET 41 (atmosfera, que esperou o oceano). Com o máximo, quase todo o tempo de Run pareceria acoplamento.
+No modo concorrente, o mediador ocupa todos os PETs, e todo conector envolve todos eles. Um PET que termina o seu componente antes entra no conector seguinte e fica parado até a origem entregar os dados, e o perfil do ESMF conta essa parada como tempo do conector. Na rodada 3 de 23/12/2026, com 152 PETs, o `MPAS-TO-MED` levou 0,006 s no PET 0 (atmosfera, que chega com os dados prontos) e 83,7 s no PET 148 (gelo, que terminou cedo e esperou a atmosfera); o `OCN-TO-MED`, 0,003 s no PET 137 (oceano) e 28,2 s no PET 41 (atmosfera, que esperou o oceano). Com o máximo, quase todo o tempo de Run pareceria acoplamento.
 
 Por isso, desde a versão 0.4, o extrator separa **transferência** e **espera**. Com as tabelas por PET (saída `TEXT`), a transferência é o acréscimo que o conector põe no caminho crítico. Cada PET *p* chega ao conector depois de um trabalho anterior *pre(p)* e fica nele *t(p)*; o último a chegar não espera ninguém, e o conector termina quando o último PET sai:
 
@@ -234,7 +277,7 @@ O relatório diz qual fonte usou. Para conferir na Jaci:
 
 ```bash
 ls C1/ESMF_Profile.* | wc -l                                  # 1: só o summary
-grep -l "Region Timings" C1/logs/PET*.esmApp.log | wc -l      # 152: uma tabela por PET
+grep -l "Region Timings" C1/logs/PET*.esmApp.log | wc -l      # 164: uma tabela por PET
 ```
 
 A **espera** é o máximo menos a transferência, com o PET e o grupo que esperaram. A decomposição soma só as transferências na linha dos conectores e põe a espera em linha própria. As chamadas que o NUOPC faz durante a inicialização (`[X-TO-Y] RunPhase1` dentro de `[ESM] Init 1`) ficam fora das trocas.
@@ -285,7 +328,7 @@ O modelo de dinâmica de vegetação ainda não está definido. O C2 mede o cust
 - o componente gasta `veg_load` iterações de cálculo por célula e devolve `veg_fields_out` campos, cópias dos que recebeu;
 - na troca seguinte, a atmosfera importa esses campos pelo caminho dos campos reais (reunião no PET 0, difusão a todos os PETs e, em cada célula, o valor da caixa de 1° em que ela está) e os **descarta**. A física não os vê, e os resultados não mudam.
 
-O componente roda nos PETs da atmosfera, logo depois dela, como rodaria um modelo de superfície. O número total de PETs continua 152.
+O componente roda nos PETs da atmosfera, logo depois dela, como rodaria um modelo de superfície. O número total de PETs não muda.
 
 | Pergunta | Como o C2 responde |
 | --- | --- |
@@ -304,9 +347,9 @@ A origem dos valores e a conta da carga estão na seção 9.6.
 | `c1-3600`, `c1-600` | sem vegetação | 3600 e 600 | referência com o binário novo |
 | `v1`, `v6`, `v12`, `v20` | 1:1:0, 6:6:0, 12:12:0, 20:20:0 | 3600 | a reta do custo por campo |
 | `v6-600`, `v20-600` | 6:6:0, 20:20:0 | 600 | custo com troca frequente |
-| `v6-carga`, `v20-carga` | 6:6:700000, 20:20:700000 | 3600 | ATM + VEG mais lento que o oceano |
+| `v6-carga`, `v20-carga` | 6:6:700000, 20:20:700000 | 3600 | ATM + VEG bem mais lento que o oceano |
 
-São 10 rodadas de cerca de 3 minutos de job. Na Jaci, a carga de 700 000 iterações leva 58,9 s por dia (2,5 s por troca, região `VEG:load`), o dobro dos 30 s que faltam à atmosfera para alcançar o oceano (83 e 113 s). A carga cresce em proporção ao número de iterações.
+São 10 rodadas de cerca de 3 minutos de job. Na Jaci, a carga de 700 000 iterações leva 58,8 s por dia (2,4 s por troca, região `VEG:load`). O valor foi escolhido com 152 PETs, para passar com folga dos 30 s que faltavam à atmosfera para alcançar o oceano; com 164 PETs, em que os dois empatam, ficou igual para permitir a comparação. A carga cresce em proporção ao número de iterações.
 
 ### 9.3 Como rodar
 
@@ -315,6 +358,8 @@ Os comandos supõem o `bench.env` do roteiro (`REF`, `COUPLER_ROOT`, `B`, `BENCH
 ```bash
 source bench.env
 bash $COUPLER_ROOT/tools/dev/valida_rodada.bash prepara bench-c2-base
+sed -i -E 's/^( *ocn_pet_count *= *)[0-9]+/\132/' $REF/exp/bench-c2-base/nuopc.input
+grep pet_count $REF/exp/bench-c2-base/nuopc.input      # esperado: 128, 32 e 4
 P="bash $B/prepara-experimentos.sh --base $REF/exp/bench-c2-base --sem-c0"
 C2=$BENCH/c2; mkdir -p $C2
 $P --dest $C2/c1-3600
@@ -333,7 +378,7 @@ Execução, uma rodada de cada vez (dentro de uma sessão `tmux`):
 
 ```bash
 for e in c1-3600 v1 v6 v12 v20 c1-600 v6-600 v20-600 v6-carga v20-carga; do
-  ( cd $C2/$e/C1 && bash $B/roda-c1-perfil.sh -n 152 -w 01:00:00 > roda-c1.out 2>&1 ) || { echo "parou em $e"; break; }
+  ( cd $C2/$e/C1 && bash $B/roda-c1-perfil.sh -n 164 -w 01:00:00 > roda-c1.out 2>&1 ) || { echo "parou em $e"; break; }
 done
 ```
 
@@ -350,16 +395,31 @@ O resultado fica em `$C2/custo_veg.md` e `$C2/custo_veg.json`.
 ### 9.4 Como ler, e os limites
 
 - `ATM:veg_import` vem logo depois da importação real, em que o PET 0 grava o diagnóstico `monan2_import`; os outros PETs esperam por ele dentro da região da vegetação. Por isso, o relatório usa ali o PET mais rápido. Na exportação, usa o mais lento.
-- Uma diferença C2 − C1 menor que a variação entre repetições de C1 (2,8 s em 24/12/2026) não quer dizer nada. As tabelas 1 e 2 vêm das regiões do perfil e não sofrem disso.
+- Uma diferença C2 − C1 menor que a variação entre repetições de C1 (1,0 s com 164 PETs; 2,8 s com 152) não quer dizer nada. As tabelas 1 e 2 vêm das regiões do perfil e não sofrem disso.
 - O `analisa_balanceamento_pets.py` não conhece o `VEG`: o tempo ocioso que ele mostra para a atmosfera inclui a vegetação. O `custo_base.md` do C2 já a soma à atmosfera ao dizer quem é o mais lento.
 - A vegetação sintética fica na grade regular de 1° do cap da atmosfera. Um modelo real na malha do MPAS dispensaria a média em caixas, e o custo do cap seria outro.
 - Antes da Jaci, o componente foi testado com o MPAS, o MOM6 e o SIS2 simulados (`tests/veg/confere-veg.bash`), numa grade e num número de PETs pequenos. Os tempos dessas rodadas não servem de estimativa para a Jaci.
 
-### 9.5 Resultados na Jaci (25/12/2026)
+### 9.5 Resultados na Jaci
 
-Validação bit a bit contra BENCH-REF-7f89d92, com a `develop` em `a9e0668`: PASS com a vegetação desligada (job 923867) e PASS com 20 campos em cada sentido (job 923869), 73 arquivos iguais e nenhum diferente nas duas.
+**Com 164 PETs (26/12/2026), resultado principal.** Validação bit a bit com 20 campos em cada sentido: PASS contra a `BENCH164-REF` (job 924920), 73 arquivos iguais e nenhum diferente. Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simulado:
 
-Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simulado:
+| Experimento | Cap da atmosfera | Conectores | Total no acoplador | Carga | ATM + VEG | OCN | C2 − C1 no tempo total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `v1` | 0,46 | 0,06 | 0,52 | 0 | 83,1 | 84,6 | +0,2 |
+| `v6` | 2,64 | 0,08 | 2,72 | 0 | 85,1 | 83,6 | +1,1 |
+| `v12` | 5,28 | 0,13 | 5,41 | 0 | 87,8 | 82,4 | +2,4 |
+| `v20` | 8,86 | 0,11 | 8,97 | 0 | 91,6 | 85,3 | +6,0 |
+| `v6-600` | 16,18 | 0,61 | 16,79 | 0 | 135,8 | 124,2 | +9,1 |
+| `v20-600` | 52,86 | 0,86 | 53,73 | 0 | 173,1 | 123,2 | +44,1 |
+| `v6-carga` | 2,72 | 0,05 | 2,77 | 58,8 | 144,2 | 83,8 | +59,1 |
+| `v20-carga` | 9,03 | 0,06 | 9,09 | 58,8 | 150,5 | 83,5 | +65,2 |
+
+1. **Custo de acrescentar o componente.** Sem carga, 6 campos em cada sentido custam 2,7 s por dia com troca a cada 3600 s e 16,8 s a cada 600 s. Quase tudo está no cap da atmosfera. A inicialização do componente e dos conectores leva cerca de 0,1 s por rodada.
+2. **O custo do cap é proporcional ao número de campos.** A 3600 s, com quatro números de campos, R² é maior que 0,999 e a parte fixa é pequena. A exportação custa 0,0182 s por campo e troca, e a importação, 0,0004 s: 98 % do custo está na exportação. O valor é coerente com os campos reais: 13 exportados e 7 importados dariam 0,24 s por troca, contra 0,26 s medidos sem os diagnósticos (seção 2.1).
+3. **Com a atmosfera e o oceano equilibrados, o custo aparece no tempo total.** Sem a espera de 30 s, a vegetação faz ATM + VEG passar logo o oceano. A carga de 58,8 s entra inteira no total. Com `v1`, `v6` e `v12` a 3600 s, C2 − C1 fica perto da variação entre repetições de C1 (1,0 s) e não é medida firme; com `v20` e a 600 s, a diferença é clara.
+
+**Com 152 PETs (25/12/2026), referência.** PASS contra a `BENCH-REF-7f89d92`, com a `develop` em `a9e0668`, com a vegetação desligada (job 923867) e com 20 campos em cada sentido (job 923869). Uma rodada de cada:
 
 | Experimento | Cap da atmosfera | Conectores | Total no acoplador | Carga | ATM + VEG | OCN | C2 − C1 no tempo total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -372,9 +432,7 @@ Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simula
 | `v6-carga` | 2,65 | 0,05 | 2,71 | 58,9 | 144,2 | 111,2 | +32,1 |
 | `v20-carga` | 8,88 | 0,06 | 8,95 | 58,9 | 150,2 | 111,1 | +39,3 |
 
-1. **Custo de acrescentar o componente.** Sem carga, 6 campos em cada sentido custam 2,8 s por dia com troca a cada 3600 s e 16,7 s a cada 600 s. Quase tudo está no cap da atmosfera. A inicialização do componente e dos conectores leva cerca de 0,1 s por rodada.
-2. **O custo do cap é proporcional ao número de campos.** A 3600 s, com quatro números de campos, R² é 0,999 ou mais e a parte fixa é desprezível. A exportação custa 0,0185 s por campo e troca, e a importação, 0,0004 s: 98 % do custo está na exportação. O valor é coerente com os campos reais: 13 exportados e 7 importados dariam 0,24 s por troca, contra 0,26 s medidos sem os diagnósticos (seção 2.1).
-3. **Quem é o mais lento decide o que aparece.** Com o oceano mais lento, C2 − C1 fica dentro da variação entre repetições de C1 (2,8 s). Com ATM + VEG mais lento, o tempo total sobe quase o que ATM + VEG passa do oceano.
+O custo no acoplador é praticamente o mesmo nas duas divisões, porque depende dos PETs da atmosfera, que são 128 em ambas. O que muda é a última coluna: com 152 PETs, a espera pelo oceano (30 s) escondia o custo da vegetação, e a mesma carga de 58,9 s acrescentava só 32 a 39 s ao total.
 
 A exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem (`ordered_sum_bcast`, `mpas_cell_binning.F90`).
 
@@ -408,7 +466,7 @@ estado = estado + 0,01 · d / (1 + d²)               (repetido veg_load vezes)
 - **Onde:** em todas as caixas da grade, sobre terra e sobre oceano. Com 128 PETs, a divisão é de 16 × 8 blocos, de 484 a 529 caixas por PET. A carga é quase igual entre os PETs (diferença de até 9 %).
 - **Quantas vezes:** uma por troca, qualquer que seja o número de campos.
 - **Por que o compilador não a elimina:** cada passo usa o resultado do anterior, e o estado final é exportado. Pelas regras de ponto flutuante, o compilador não pode supor que `x − x` seja zero (não é, para NaN ou infinito), a menos que se use `-ffast-math`, que o projeto não usa. A medida confirma: o tempo cresce com `veg_load`.
-- **Como os 700 000 foram escolhidos:** pelo tempo, não por um modelo de vegetação. Queria-se passar com folga dos 30 s por dia que a atmosfera espera pelo oceano. A 5,8 ns por passo, medidos fora da Jaci, a previsão era de 49 s por dia. Na Jaci foram 58,9 s, cerca de 6,6 ns por passo no PET com 529 caixas.
+- **Como os 700 000 foram escolhidos:** pelo tempo, não por um modelo de vegetação. Queria-se passar com folga dos 30 s por dia que a atmosfera esperava pelo oceano, com 152 PETs. A 5,8 ns por passo, medidos fora da Jaci, a previsão era de 49 s por dia. Na Jaci foram 58,9 s, cerca de 6,6 ns por passo no PET com 529 caixas.
 
 **4. Campos de volta** (`update_export`, `src/caps/veg/VEG_synthetic_cap.F90`). O campo de volta *k* é a cópia do campo de ida `mod(k − 1, n_ida) + 1`. Se há mais campos de volta que de ida, a lista de ida recomeça: com 3 de ida e 7 de volta, a volta traz 1, 2, 3, 1, 2, 3, 1. Se há menos, os últimos de ida não voltam. Na primeira troca, a atmosfera recebe zeros, o valor inicial da exportação do VEG.
 

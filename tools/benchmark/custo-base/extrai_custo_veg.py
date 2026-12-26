@@ -196,7 +196,7 @@ def relatorio(exps: List[Dict], ref: Dict[int, float]) -> Tuple[str, Dict]:
              "(pesos de interpolação), pagas uma vez por rodada.")
     L.append("\nCom o oceano mais lento, o custo da vegetação fica dentro da espera da atmosfera e "
              "quase não aparece em C2 − C1; com ATM + VEG mais lento, aparece inteiro. Uma "
-             "diferença menor que a variação entre repetições de C1 (2,8 s em 24/12/2026) não "
+             "diferença menor que a variação entre repetições de C1, na mesma divisão de PETs, não "
              "quer dizer nada."
              + ("" if ref else " Sem --ref, a coluna C2 − C1 fica vazia.") + "\n")
     return "\n".join(L), {"versao": VERSAO, "referencia_c1_s": ref, "experimentos": exps,
