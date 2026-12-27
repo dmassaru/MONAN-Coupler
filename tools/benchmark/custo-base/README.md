@@ -527,18 +527,18 @@ A operação prevista no CPTEC dá 2 horas e 30 nós da Jaci ao sistema acoplado
 
 | PETs (atmosfera + oceano + gelo) | Nós | Tempo por dia simulado | Dias em 2 h, ideal | Com 30 % de margem |
 | --- | ---: | ---: | ---: | ---: |
-| 164 (128 + 32 + 4) | 3 | ≈ 670 s | 10 | 7 |
-| 328 (256 + 64 + 8) | 4 | ≈ 340 s | 20 | 14 |
-| **656 (512 + 128 + 16)** | **6** | **≈ 185 s** | **37** | **26** |
-| 1312 (1024 + 256 + 32) | 11 | ≈ 145 s | 48 | 33 |
-| 2624 (2048 + 512 + 64) | 21 | ≈ 165 s | não melhora | não melhora |
+| 164 (128 + 32 + 4) | 3 | 674 s | 10 | 7 |
+| 328 (256 + 64 + 8) | 4 | 342 s | 20 | 14 |
+| **656 (512 + 128 + 16)** | **6** | **184 s** | **37** | **26** |
+| 1312 (1024 + 256 + 32) | 11 | 142 s | 48 | 34 |
+| 2624 (2048 + 512 + 64) | 21 | 166 s | 41 | 29 |
 
-Os nós supõem 128 PETs por nó, como nos testes, e nós separados para cada componente.
+Os nós supõem 128 PETs por nó, como nos testes, e nós separados para cada componente. Nas duas primeiras linhas, o oceano é o mais lento, e mais PETs para ele melhorariam o resultado.
 
 **A conta.** Com *m* = PETs da atmosfera ÷ 128, em segundos por dia simulado:
 
 ```
-atmosfera = 572/m + 7,5·m        oceano = 662/m
+atmosfera = 572/m + 7,5·m        oceano = 663/m
 tempo por dia = máx(atmosfera, oceano) + 11
 dias = (7200 − 300) ÷ tempo por dia
 ```
@@ -547,7 +547,7 @@ dias = (7200 − 300) ÷ tempo por dia
 | --- | --- |
 | 572 | integração medida (68 s) × 8, por 4 vezes mais células e o dobro de passos, mais diagnóstico e saída (7 s) × 4 |
 | 7,5·m | cap da atmosfera medido (7,5 s), com troca a cada 3600 s na grade de 1°; cresce com os PETs |
-| 662 | oceano medido (82,8 s) × 8; hipótese de uma grade com o dobro da resolução e metade do passo |
+| 663 | oceano medido (82,8 s) × 8; hipótese de uma grade com o dobro da resolução e metade do passo |
 | 11 | mediador medido (2,7 s) × 4; hipótese conservadora, porque a malha de fluxo continua em 1° |
 | 300 | reserva de 5 minutos para a inicialização (hipótese) |
 | margem de 30 % | hipótese, para perda de escalabilidade, escrita de arquivos e variação da máquina |
@@ -558,7 +558,7 @@ dias = (7200 − 300) ÷ tempo por dia
 - ficar para o pré e o pós-processamento, ou para a vegetação;
 - render mais dias, se a exportação do cap for otimizada. Com 1312 PETs e a exportação 10 vezes mais rápida (estimativa), seriam cerca de 68 dias no caso ideal e 47 com margem.
 
-**Efeito da vegetação,** com 656 PETs e 6 campos em cada sentido, sem contar o cálculo dela e no caso ideal: de 37 para cerca de 35 dias com troca a cada 3600 s. Se todo o sistema trocar a cada passo de 300 s, com o cap atual, seriam cerca de 9 dias (11 sem a vegetação).
+**Efeito da vegetação,** com 656 PETs e 6 campos em cada sentido, sem contar o cálculo dela e no caso ideal: de 37 para cerca de 35 dias com troca a cada 3600 s. Se só a vegetação trocar a cada passo de 300 s, seriam cerca de 22 dias. Se todo o sistema trocar a cada passo, com o cap atual, cerca de 9 dias, ou 11 sem os diagnósticos.
 
 **Limites**
 
