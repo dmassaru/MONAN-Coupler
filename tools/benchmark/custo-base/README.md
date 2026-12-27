@@ -498,15 +498,16 @@ Os tempos deste documento valem para uma só configuração: malha da atmosfera 
 
 ### 10.1 Exemplo: 6 campos em cada sentido
 
-Hoje, cada campo custa 0,0186 s por troca (0,0182 na exportação e 0,0004 na importação, seção 9.5), e a integração do MPAS leva 68 s por dia. A tabela supõe que o cálculo escala perfeitamente com os PETs e que o custo da troca cresce em proporção a eles:
+O ponto de partida são os valores medidos: 77 s por dia para a atmosfera sozinha (C0, seção 2.1) e, para os 6 campos, 2,7 s com troca a cada 3600 s e 16,8 s a cada 600 s (seção 9.5). A tabela supõe que o cálculo escala perfeitamente com os PETs e que o custo da troca cresce em proporção aos PETs e aos pontos da grade de troca. As porcentagens são em relação à atmosfera:
 
-| Malha e PETs da atmosfera | Integração (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
+| Malha, PETs da atmosfera e grade de troca | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
 | --- | ---: | ---: | ---: |
-| 120 km, 128 PETs (hoje) | 68 (medido) | 2,7 s (4 %) | 16 s (24 %), a cada 600 s |
-| 60 km, 128 PETs | ≈ 540 | 2,7 s (0,5 %) | 32 s (6 %), a cada 300 s |
-| 60 km, 512 PETs | ≈ 140 | 11 s (8 %) | 130 s (95 %), a cada 300 s |
+| 120 km, 128 PETs, 1° (medido) | 77 | 2,7 s (4 %) | 17 s (22 %), a cada 600 s |
+| 60 km, 128 PETs, 1° | ≈ 620 | 3 s (0,4 %) | 34 s (5 %), a cada 300 s |
+| 60 km, 512 PETs, 1° | ≈ 150 | 11 s (7 %) | 130 s (87 %), a cada 300 s |
+| 60 km, 512 PETs, 0,5° | ≈ 150 | 44 s (28 %) | 540 s (350 %), a cada 300 s |
 
-As porcentagens são em relação à integração. O caso realista é o último, porque uma malha mais fina costuma vir com mais PETs. Nele, com troca a cada passo, a exportação do cap custaria quase tanto quanto a própria atmosfera. Por isso a frequência de troca continua a ser o fator principal, e reduzir o custo da exportação ganha importância.
+Uma malha mais fina costuma vir com mais PETs, e por isso as duas últimas linhas são as mais realistas. Com troca a cada passo, a exportação do cap custaria quase tanto quanto a própria atmosfera, ou várias vezes mais com a grade de 0,5°. Nessa grade, até a troca a cada 3600 s deixa de ter custo reduzido no cap atual. A frequência de troca continua a ser o fator principal, e reduzir o custo da exportação ganha importância.
 
 ### 10.2 A grade de troca de 1° está fixa no código
 
