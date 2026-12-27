@@ -59,7 +59,7 @@ A decomposição que o extrator calcula:
 
 ### 2.1 Resultados na Jaci com 164 PETs (26/12/2026)
 
-Resultado principal do benchmark: 128 PETs para a atmosfera, 32 para o oceano e 4 para o gelo. Com essa divisão, a atmosfera e o oceano levam quase o mesmo tempo (82,2 e 82,8 s), e a espera entre eles quase desaparece. Os resultados anteriores, com 152 PETs, estão na seção 2.2, como referência.
+Resultado principal do benchmark: 128 PETs para a atmosfera, 32 para o oceano e 4 para o gelo. Com essa divisão, a atmosfera e o oceano levam quase o mesmo tempo (82,2 e 82,8 s), e a espera entre eles quase desaparece. Os resultados anteriores, com 152 PETs, estão na seção 2.2, como referência. Todos valem para as grades testadas; o efeito de aumentar a resolução está na seção 10.
 
 Extrator v0.6, 1 dia simulado (2026-03-29), 144 passos de 600 s do MPAS, binário da `develop` em `a9e0668`. A rodada piloto passou na comparação bit a bit com a linha de base `BENCH164-REF`, criada para esse total de PETs. Média de três repetições, com a amplitude entre parênteses, em segundos:
 
@@ -484,3 +484,38 @@ O descarte acontece em `mpas_veg_import` (`mpas_veg_exchange.F90`): os valores c
 | usa muita memória, com vários tipos de planta e camadas de solo por célula | usa um valor por caixa, que cabe na memória cache |
 
 Por isso, os tempos do cap e dos conectores valem para um modelo real que troque o mesmo número de campos nessa grade. O tempo da carga não é estimativa do custo de uma vegetação real: serve só para mostrar o que acontece quando ATM + VEG passa a ser o mais lento.
+
+## 10. O que muda com a resolução das grades
+
+Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). **Nenhuma outra resolução foi testada.** Os fatores abaixo são estimativas, por contagem de pontos e de passos e pela leitura do código.
+
+| O que aumenta | Efeito esperado |
+| --- | --- |
+| malha da atmosfera, de 120 para 60 km, com os mesmos 128 PETs | 4 vezes mais células e o dobro de passos: até cerca de 8 vezes mais cálculo. O custo de cada troca quase não muda, porque a grade de 1° é a mesma, e passa a pesar menos em proporção |
+| PETs da atmosfera, para compensar a malha mais fina | o custo de cada troca também cresce, perto da proporção do número de PETs: na exportação, cada PET envia a grade global inteira ao PET 0, que soma as cópias uma a uma |
+| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo: o custo de cada troca deve crescer perto de 4 vezes, e exige mudar o código (ver abaixo) |
+| grade do oceano | o custo do cap da atmosfera não muda. As interpolações com o oceano crescem, a partir de um valor hoje pequeno. O oceano fica mais lento, e a divisão 128 + 32 + 4 deixa de ser equilibrada |
+
+### 10.1 Exemplo: 6 campos em cada sentido
+
+Hoje, cada campo custa 0,0186 s por troca (0,0182 na exportação e 0,0004 na importação, seção 9.5), e a integração do MPAS leva 68 s por dia. A tabela supõe que o cálculo escala perfeitamente com os PETs e que o custo da troca cresce em proporção a eles:
+
+| Malha e PETs da atmosfera | Integração (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
+| --- | ---: | ---: | ---: |
+| 120 km, 128 PETs (hoje) | 68 (medido) | 2,7 s (4 %) | 16 s (24 %), a cada 600 s |
+| 60 km, 128 PETs | ≈ 540 | 2,7 s (0,5 %) | 32 s (6 %), a cada 300 s |
+| 60 km, 512 PETs | ≈ 140 | 11 s (8 %) | 130 s (95 %), a cada 300 s |
+
+As porcentagens são em relação à integração. O caso realista é o último, porque uma malha mais fina costuma vir com mais PETs. Nele, com troca a cada passo, a exportação do cap custaria quase tanto quanto a própria atmosfera. Por isso a frequência de troca continua a ser o fator principal, e reduzir o custo da exportação ganha importância.
+
+### 10.2 A grade de troca de 1° está fixa no código
+
+Ela não é uma opção do `nuopc.input` (`grid_res_deg` só muda os arquivos de diagnóstico). O tamanho está em `ATM_NX` e `ATM_NY` (`src/shared/coupler_constants.F90`), que também definem a malha de fluxo do mediador, e o espaçamento de 1,0° está escrito à parte em `mpas_cell_binning.F90` e em `state_get_field_1d` (`mpas_adapter.F90`). Mudá-la exige alterar o Fortran, recompilar e criar uma linha de base nova, porque os resultados mudam.
+
+- **Memória no PET 0.** A exportação reserva ali duas cópias da grade global por PET: 133 MB hoje; cerca de 530 MB com 512 PETs ou com 0,5°; cerca de 2,1 GB com os dois.
+- **Refinar só a grade de troca não traz detalhe novo.** A malha de 120 km tem menos células (40 962) do que a grade de 1° tem caixas (64 800), e as caixas vazias já são preenchidas pelas vizinhas.
+- **Refinar só a malha perde detalhe na troca.** Com 60 km (163 842 células), cada caixa de 1° faz a média de cerca de 2,5 células, e de 4 perto do equador. A vegetação receberia essa média.
+
+### 10.3 Consequências para a vegetação
+
+O limite entre custo aceitável e custo elevado, medido aqui, não pode ser levado direto para outra resolução. O teste mais útil é repetir C0, C1 e o C2 com 6 campos na resolução que se pretende usar, com uma nova divisão de PETs que equilibre a atmosfera e o oceano. Essa resolução ainda não foi definida. Um modelo de vegetação na malha do MPAS dispensaria a média em caixas, e boa parte destas contas não se aplicaria a ele.

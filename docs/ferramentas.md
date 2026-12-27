@@ -65,7 +65,7 @@ Referência medida em 23 e 24/09/2026 (concorrente, icebergs ligados, 24 horas s
 
 Repetida em 24/12/2026 com o perfil do ESMF ligado (média de 3 rodadas), a de 152 PETs deu 156 a 159 s, com o oceano em 113 s e a atmosfera em 83 s.
 
-Em 26/12/2026, a divisão 128 + 32 + 4 (164 PETs, média de 3 rodadas) equilibrou os dois: oceano em 82,8 s e atmosfera em 82,2 s. O tempo do `esmApp` caiu de 141 s para 120 s. É a divisão dos resultados principais do benchmark; o `nuopc.input` do repositório continua com 152.
+Em 26/12/2026, a divisão 128 + 32 + 4 (164 PETs, média de 3 rodadas) equilibrou os dois: oceano em 82,8 s e atmosfera em 82,2 s. O tempo do `esmApp` caiu de 141 s para 120 s. É a divisão dos resultados principais do benchmark e vale para as grades testadas (efeito da resolução em `tools/benchmark/custo-base/README.md`, seção 10); o `nuopc.input` do repositório continua com 152.
 
 Nesta grade, o oceano limita a velocidade até cerca de 32 PETs, e o gelo precisa de poucos PETs (4 bastam). Detalhes em `docs/uso-analisa-balanceamento.md`, seção 9.
 
