@@ -502,7 +502,7 @@ O ponto de partida são os valores medidos: 77 s por dia para a atmosfera sozinh
 
 | Malha, PETs da atmosfera e grade de troca | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
 | --- | ---: | ---: | ---: |
-| 120 km, 128 PETs, 1° (medido) | 77 | 2,7 s (4 %) | 17 s (22 %), a cada 600 s |
+| 120 km, 128 PETs, 1° (medido) | 77 | 2,7 s (3,5 %) | 16,8 s (22 %), a cada 600 s |
 | 60 km, 128 PETs, 1° | ≈ 620 | 3 s (0,4 %) | 34 s (5 %), a cada 300 s |
 | 60 km, 512 PETs, 1° | ≈ 150 | 11 s (7 %) | 130 s (87 %), a cada 300 s |
 | 60 km, 512 PETs, 0,5° | ≈ 150 | 44 s (28 %) | 540 s (350 %), a cada 300 s |
