@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.6 (25/12/2026), resultados de 26/12/2026. Os testes foram repetidos na Jaci com 164 PETs (128 + 32 + 4), divisão que equilibra a atmosfera e o oceano: são os resultados principais (seções 2.1 e 9.5). Os de 152 PETs (128 + 20 + 4) ficam como referência (seções 2.2 e 9.5). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), e as etapas do cap da atmosfera (seção 6 do relatório). A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
+Versão 0.6 (25/12/2026), resultados de 26/12/2026, texto de 28/12/2026. O que os resultados indicam para a vegetação está na seção 11. Os testes foram repetidos na Jaci com 164 PETs (128 + 32 + 4), divisão que equilibra a atmosfera e o oceano: são os resultados principais (seções 2.1 e 9.5). Os de 152 PETs (128 + 20 + 4) ficam como referência (seções 2.2 e 9.5). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), e as etapas do cap da atmosfera (seção 6 do relatório). A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
 
 ## 1. Para que serve
 
@@ -88,6 +88,8 @@ Frequência de troca (uma rodada de cada, C0 da rep1):
 Como ler:
 
 - **A inicialização é a maior parcela de C1 − C0.** São cerca de três quartos do sobrecusto de uma rodada de 1 dia, pagos uma vez por rodada. Numa rodada de vários dias, o seu peso diminui.
+- **O MOM6 e o SIS2 não têm parcela própria em C1 − C0.** Eles rodam ao mesmo tempo que a atmosfera, em outros PETs, e tempos simultâneos não se somam. Dos 82,8 s do MOM6, só alongam a rodada os 0,6 s que passam dos 82,2 s da atmosfera: é a espera pelo oceano. O SIS2 leva 6 s e termina muito antes. O maior peso do MOM6 no total está na inicialização, de cerca de 30 s.
+- **O sobrecusto em tempo não mostra os PETs a mais.** Em recursos (PETs × tempo total), o sistema acoplado consome o dobro da atmosfera sozinha: cerca de 19 760 contra 9 880 PET·s por dia simulado.
 - **Com troca a cada 1800 s, o total sobe 7,5 s.** A atmosfera, com o cap, passa a ser a mais lenta, e o custo do cap aparece no total. Com 152 PETs, ele cabia na espera pelo oceano.
 - **Com troca a cada 600 s, o total sobe 56 s.** A maior parte vem do oceano (+41 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e do mediador (+11 s). O cap sobe 35 s, mas a atmosfera ainda termina 6,5 s antes do oceano. O `c1-600` do C2, com a mesma configuração, deu 174,4 s, 2,3 s a menos.
 - **Sem os diagnósticos**, cada troca custa cerca de 0,26 s no cap e 0,025 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
@@ -565,3 +567,64 @@ dias = (7200 − 300) ÷ tempo por dia
 - A linha de 656 PETs é a mais segura, porque mantém as 320 células por PET dos testes. Com 1312 PETs são 160, perto do mínimo de 150 usado em `docs/uso-analisa-balanceamento.md`, e a escalabilidade ideal é otimista.
 - Assimilação de dados, pré e pós-processamento não estão na conta. Se usarem a mesma janela, sobra menos tempo.
 - Para confirmar, bastam rodadas de um dia a 60 km com 3, 6 e 11 nós. Faltam definir a grade do MOM6 e do SIS2 e o prazo de previsão.
+
+## 11. O que os resultados indicam para a vegetação
+
+Esta seção resume a análise do relatório técnico (versão 18, 28/12/2026, seções 5.1 a 5.3 e 5.6). Os tempos de C1 e do C2 foram medidos, com 164 PETs; a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
+
+### 11.1 Direção preliminar: a frequência de troca decide
+
+Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
+
+| Frequência de troca | Custo por dia simulado | Em relação a C0 | Direção | Origem do número |
+| --- | ---: | ---: | --- | --- |
+| uma vez por dia | ≈ 0,1 s | 0,1 % | acoplador | calculado: 2,7 s ÷ 24 |
+| a cada 3600 s | 2,7 s | 3,5 % | acoplador | medido, uma rodada |
+| a cada 1800 s | ≈ 5,5 s | 7 % | faixa intermediária | calculado, proporcional às trocas |
+| a cada 600 s (passo da atmosfera) | 16,8 s | 22 % | núcleo do MONAN-A, ou acoplador com o cap otimizado | medido, uma rodada |
+
+O limite entre as linhas é um julgamento, não um ponto medido. O que pesa é o número de campos que a atmosfera **envia** (seção 9.5). Ela já exporta boa parte do que uma vegetação precisa, como radiação, chuva, vento e temperatura. Se esses campos fossem aproveitados e só 6 voltassem, a troca custaria cerca de 0,1 s por dia a cada 3600 s e 0,9 s a cada 600 s (estimativa).
+
+### 11.2 Como o custo no núcleo é inferido
+
+O custo da vegetação dentro do MONAN-A é deduzido do que se mediu no acoplador, sem a troca de campos, que o núcleo dispensaria:
+
+```
+T_acoplador = T_calculo + T_troca        T_nucleo ≈ T_calculo
+T_acoplador − T_nucleo ≈ T_troca
+```
+
+`T_calculo` é o tempo do próprio modelo de vegetação, ainda desconhecido, e se cancela na diferença. `T_troca` é o **custo adicional da troca no acoplador**: 2,7 s por dia a cada 3600 s e 16,8 s a cada 600 s. A inferência supõe, sem teste, que:
+
+- o cálculo custa o mesmo nos dois lugares, com os mesmos PETs e a mesma frequência;
+- no núcleo, ler os campos, já na memória de cada PET, tem custo próximo de zero;
+- a vegetação não torna mais lento o restante do MONAN-A.
+
+Por essa conta, o núcleo tem o menor custo computacional nas duas frequências. A cada 3600 s, o acoplador é preferível porque o custo adicional é pequeno e a vegetação continua um componente separado, mais fácil de manter e de substituir. A cada 600 s, o custo adicional passa a pesar mais que essa vantagem.
+
+**Uma combinação possível,** também não testada: a parte rápida da vegetação (fotossíntese, transpiração) no núcleo, a cada passo, e a parte lenta (área foliar, biomassa) no acoplador, em trocas pouco frequentes.
+
+### 11.3 Alternativa: vegetação em modo concorrente
+
+No C2, o `VEG` roda nos PETs da atmosfera, logo depois dela, e os tempos se somam. Ele também poderia ter PETs próprios e rodar ao mesmo tempo que a atmosfera, como o MOM6 e o SIS2. O código atual não faz isso: a posição `VEG` está presa aos PETs do `ATM` em `src/driver/driver_layout.F90`, e a ordem da troca, em `insert_vegetation` (`src/driver/run_sequences.F90`).
+
+A tabela compara os dois modos com uma terceira opção, somar os mesmos 96 PETs à atmosfera e manter a sequência. Caso `v6-carga`: 6 campos em cada sentido, carga artificial de 58,8 s, troca a cada 3600 s. Tempos em segundos por dia simulado:
+
+| Grandeza | Sequencial, 128 PETs (medido) | Sequencial, 224 PETs (estimado) | Concorrente, 128 + 96 PETs (estimado) |
+| --- | ---: | ---: | ---: |
+| PETs no total | 164 | 260 | 260 |
+| cálculo da atmosfera | 75 | 43 | 75 |
+| cap, com os campos da vegetação | 10 | 18 | 10 |
+| cálculo da vegetação | 59 | 34 | 78, ao mesmo tempo |
+| atmosfera + vegetação | 144 | 94 | 85 |
+| tempo total | 180 | ≈ 133 | ≈ 124 |
+| recursos (PET·s) | 29 600 | ≈ 34 600 | ≈ 32 200 |
+
+As estimativas supõem escalabilidade ideal e cap proporcional aos PETs da atmosfera. As parcelas foram arredondadas.
+
+- **Só compensa se o cálculo da vegetação for pesado.** Com essa carga, que não representa uma vegetação real, o total cairia cerca de 31 %, com 9 % mais recursos. Com uma vegetação de 3 s por dia, o ganho seria de no máximo 3 s.
+- **Não reduz o custo da troca,** que está na exportação do cap.
+- **A resposta da vegetação chega um ciclo mais tarde.** Isso pouco afeta a área foliar, mas prejudicaria a fotossíntese e a transpiração, que seguem o ciclo diurno.
+- **Somar os PETs à atmosfera seria quase tão rápido,** sem esse atraso. A diferença vem do cap, que cresce com os PETs e diminuiria com a otimização.
+
+A direção preliminar não muda, e o modo sequencial, o mais simples, continua a ser o sugerido. Nenhum teste do modo concorrente está previsto.
