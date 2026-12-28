@@ -161,6 +161,7 @@ Trabalho à parte da refatoração, no fork `dmassaru/MONAN-Coupler` (ramo `deve
 | C0 e C1, custo base | medidos, três rodadas de cada, com 164 e com 152 PETs |
 | C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos, com 164 e com 152 PETs |
 | janela operacional | 2 horas e 30 nós, com o MONAN a 60 km: estimativa de 26 a 37 dias simulados com 656 PETs, ainda sem teste (README do benchmark, seção 10.4); faltam a grade do MOM6 e do SIS2 e o prazo de previsão |
+| onde pôr a vegetação | direção preliminar: acoplador com trocas de hora em hora ou menos frequentes; núcleo do MONAN-A, ou cap otimizado, com troca a cada passo. A vegetação no núcleo não foi medida (README do benchmark, seção 11) |
 | modelo real de vegetação | ainda não definido |
 
 Método e resultados em [`../tools/benchmark/custo-base/README.md`](../tools/benchmark/custo-base/README.md). Instalação na Jaci: `/p/projetos/gta/daniel.massaru/bench-acoplamento/Coupler-Install/MONAN-Coupler`.
