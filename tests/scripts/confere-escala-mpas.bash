@@ -4,7 +4,7 @@
 # preparo à extração, sem a Jaci.
 # INPE / CGCT / DIMNT, GT para Acoplamento de Modelos
 #
-# Usa malhas de mentira (642 e 2562 células), feitas com ncgen, e substitutos
+# Usa malhas fictícias (642 e 2562 células), feitas com ncgen, e substitutos
 # de qsub, qstat, mpiexec e dos dois executáveis do MPAS. Confere:
 #   1. gera_init_malha.py: opções copiadas dos atributos do init.nc, etapas,
 #      ligação do arquivo do WPS e a conferência (aceita e recusa);
@@ -33,7 +33,7 @@ recusa() { if "${@:3}" > "${T}/saida" 2>&1; then printf '  %-58s FALHOU (aceitou
            elif grep -q -- "$2" "${T}/saida"; then printf '  %-58s OK\n' "$1"
            else printf '  %-58s FALHOU (outra causa)\n' "$1"; sed 's/^/      /' "${T}/saida"; nfalhas=$((nfalhas + 1)); fi; }
 
-# --- Entradas de mentira ------------------------------------------------------
+# --- Entradas fictícias ------------------------------------------------------
 init_nc() {   # init_nc ARQUIVO CELULAS NIVEIS [variável extra]
   ncgen -o "$1" << CDL
 netcdf x {
