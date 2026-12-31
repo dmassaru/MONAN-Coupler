@@ -566,7 +566,7 @@ dias = (7200 − 300) ÷ tempo por dia
 
 - A linha de 656 PETs é a mais segura, porque mantém as 320 células por PET dos testes. Com 1312 PETs são 160, perto do mínimo de 150 usado em `docs/uso-analisa-balanceamento.md`, e a escalabilidade ideal é otimista.
 - Assimilação de dados, pré e pós-processamento não estão na conta. Se usarem a mesma janela, sobra menos tempo.
-- Para confirmar, bastam rodadas de um dia a 60 km com 3, 6 e 11 nós. Faltam definir a grade do MOM6 e do SIS2 e o prazo de previsão.
+- Para confirmar, bastam rodadas de um dia a 60 km com 3, 6 e 11 nós. O primeiro passo, só com a atmosfera, está preparado em `../escala-mpas`. Faltam definir a grade do MOM6 e do SIS2 e o prazo de previsão.
 
 ## 11. O que os resultados indicam para a vegetação
 

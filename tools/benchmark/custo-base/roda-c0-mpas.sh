@@ -8,18 +8,20 @@
 #
 # Uso (no diretório C0 criado por prepara-experimentos.sh, nó de login):
 #   bash roda-c0-mpas.sh [--npes 128] [--exe atmosphere_model]
-#                        [--queue pesqextra] [--walltime 01:00:00]
+#                        [--ppn 128] [--queue pesqextra] [--walltime 01:00:00]
 #
-# Topologia: 1 nó exclusivo (place=scatter:excl), NPES ranks, um por core
-# físico, como o bloco da atmosfera no C1 (run_esmApp.jaci alinha cada bloco
-# a fronteiras de nó). SUPOSIÇÃO S2: com isso a atmosfera de C0 e a de C1
+# Topologia: nós exclusivos (place=scatter:excl), até PPN ranks por
+# nó, um por core físico. Com NPES = 128, é 1 nó, como o bloco da atmosfera no
+# C1 (run_esmApp.jaci alinha cada bloco a fronteiras de nó). SUPOSIÇÃO S2: com isso a atmosfera de C0 e a de C1
 # disputam os mesmos recursos de nó; conferir no banner TOPO de C1.
+# Mais de um nó: teste de escalabilidade (../escala-mpas).
 #
 # INPE / CGCT / DIMNT, GT Acoplamento de Modelos
 #=============================================================================
 set -euo pipefail
 
 NPES="${NPES:-128}"
+PPN="${PPN:-128}"
 QUEUE="${QUEUE:-pesqextra}"
 WALLTIME="${WALLTIME:-01:00:00}"
 POLL="${POLL:-30}"
@@ -32,13 +34,19 @@ ok()    { printf '   OK      %s\n' "$*"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --npes)     NPES="$2";     shift 2 ;;
+    --ppn)      PPN="$2";      shift 2 ;;
     --exe)      EXE="$2";      shift 2 ;;
     --queue)    QUEUE="$2";    shift 2 ;;
     --walltime) WALLTIME="$2"; shift 2 ;;
-    -h|--help)  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) morre "opção desconhecida: $1" ;;
   esac
 done
+
+[[ "${NPES}" =~ ^[1-9][0-9]*$ && "${PPN}" =~ ^[1-9][0-9]*$ ]] || morre "--npes e --ppn: inteiros positivos"
+(( NPES <= PPN || NPES % PPN == 0 )) || morre "--npes ${NPES} não é múltiplo de --ppn ${PPN}"
+NOS=$(( (NPES + PPN - 1) / PPN ))
+POR_NO=$(( NPES / NOS ))
 
 D="$(pwd)"
 EXE="${EXE:-${D}/atmosphere_model}"
@@ -56,7 +64,7 @@ cat > "${D}/c0-mpas.pbs" << PBSEOF
 #!/bin/bash
 #PBS -N bench-C0
 #PBS -q ${QUEUE}
-#PBS -l select=1:ncpus=${NPES}:mpiprocs=${NPES}
+#PBS -l select=${NOS}:ncpus=${POR_NO}:mpiprocs=${POR_NO}
 #PBS -l place=scatter:excl
 #PBS -l walltime=${WALLTIME}
 #PBS -j oe

@@ -53,6 +53,7 @@ Quando um componente quebra, os outros esperam por ele e o job fica parado até 
 | `tools/coupler/mede_smt.py` | comparação controlada do efeito do SMT (dois fios por núcleo) no sistema acoplado | `docs/uso-mede-smt.md`, `docs/SMT-Jaci.md` |
 | `tools/benchmark/custo-base/prepara-experimentos.sh`, `roda-c0-mpas.sh`, `roda-c1-perfil.sh` | montam e rodam os experimentos do benchmark: MONAN-A sozinho (C0), acoplado (C1) e acoplado com a vegetação sintética (C2), com o perfil do ESMF | `tools/benchmark/custo-base/README.md` |
 | `tools/benchmark/custo-base/extrai_custo_base.py`, `extrai_custo_veg.py` | custo do acoplamento por parcela (cap, mediador, conectores, espera) e custo da vegetação por campo e por troca | `tools/benchmark/custo-base/README.md` |
+| `tools/benchmark/escala-mpas/gera_init_malha.py`, `prepara_escala.py`, `extrai_escala.py` | escalabilidade do MONAN-A sozinho numa malha mais fina (60 km): condição inicial, diretórios por número de PETs e tabelas | `tools/benchmark/escala-mpas/README.md` |
 
 Referência medida em 23 e 24/09/2026 (concorrente, icebergs ligados, 24 horas simuladas; atmosfera + oceano + gelo):
 
