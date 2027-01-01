@@ -57,6 +57,40 @@ def confere_intervalos(texto: str, streams: List[dict], dt: int) -> None:
     ok(f"intervalos da física e das saídas são múltiplos de {dt} s")
 
 
+# Streams que o MPAS só usa com um pacote ligado, e a opção que o liga: nome,
+# valor padrão e teste. Do Registry.xml e de atm_setup_packages, no MONAN-Model
+# 01962f0. Opção ausente no namelist: vale o padrão. O 'suite' do
+# config_gwdo_scheme nunca vira 'bl_ugwp_gwdo' (mpas_atmphys_control.F).
+def _ligado(v: str) -> bool:
+    return v.strip(".").lower().startswith("t")
+
+
+PACOTES = {
+    "iau": ("config_IAU_option", "off", lambda v: v != "off"),
+    "lbc_in": ("config_apply_lbcs", "false", _ligado),
+    "da_state": ("config_jedi_da", "false", _ligado),
+    "ugwp_oro_data_in": ("config_gwdo_scheme", "suite", lambda v: v == "bl_ugwp_gwdo"),
+    "ugwp_ngw_in": ("config_ngw_scheme", "false", _ligado),
+    "diag_ugwp": ("config_ugwp_diags", "false", _ligado),
+}
+
+
+def streams_ativos(nml: str, streams: List[dict]) -> List[dict]:
+    """Retira os streams cujo pacote está desligado no namelist."""
+    ativos, fora = [], []
+    for s in streams:
+        if s["name"] in PACOTES:
+            chave, padrao, teste = PACOTES[s["name"]]
+            valor = ma.nml_le(nml, chave) or padrao
+            if not teste(valor):
+                fora.append(f'{s["name"]} ({chave} = {valor})')
+                continue
+        ativos.append(s)
+    if fora:
+        info("streams com o pacote desligado, que o modelo ignora: " + ", ".join(fora))
+    return ativos
+
+
 def confere_streams(streams: List[dict], init: Path) -> None:
     """Toda entrada ativa tem de existir na malha nova."""
     for s in streams:
@@ -122,12 +156,14 @@ def main() -> None:
     ok(f"{malha_antiga} -> {malha}: {n} células, {novo.dims.get('nVertLevels')} níveis, como na base")
 
     streams_txt = (a.base / "streams.atmosphere").read_text().replace(malha_antiga + ".", malha + ".")
+    # Nome das saídas do MONAN: MONAN_DIAG_..._x40962L55.nc
+    streams_txt = re.sub(rf"(?<=\bx){malha_antiga.split('.')[1]}(?=L\d+\b)", str(n), streams_txt)
     nml = ajusta_namelist((a.base / "namelist.atmosphere").read_text(), a, malha_antiga, malha)
     inicio, xtime = ma.nml_le(nml, "config_start_time"), ma.le_texto(a.init, "xtime")
     if inicio != xtime:
         morre(f"config_start_time = {inicio}, mas o init.nc é de {xtime}")
     ok(f"data inicial: {inicio}")
-    streams = ma.streams_le(streams_txt)
+    streams = streams_ativos(nml, ma.streams_le(streams_txt))
     confere_streams(streams, a.init)
     confere_intervalos(nml, streams, a.dt)
 
