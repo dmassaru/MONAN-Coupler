@@ -13,7 +13,8 @@
 #   2. regdecomp igual a cpl_regdecomp (cpl_grids.F90), com gfortran;
 #   3. o run_esmApp.jaci verdadeiro, com --check: nós e ranks por nó;
 #   4. o roda-c1-perfil.sh: FI_CXI_RX_MATCH_MODE chega ao job;
-#   5. a extração, com perfis e logs fictícios de tempos conhecidos.
+#   5. a extração, com perfis e logs fictícios de tempos conhecidos;
+#   6. compara_troca.py e mede_rota_oceano.py, com campos de resposta conhecida.
 #
 # Precisa de ncgen, ncdump (netcdf-bin) e gpmetis (metis); gfortran para 2.
 # Uso (na raiz do repositório): tests/scripts/confere-escala-acoplado.bash
@@ -288,6 +289,53 @@ passa "mostra o modo da rede e o cap substituído" juntou
 cp "${A}/acoplado.md" "${ACOPLADO_MD:-/dev/null}"
 mkdir "${T}/so"; cp -r "${T}/a2/p0128" "${T}/a2/acoplado.info" "${T}/so/"
 recusa "para se nada rodou" "nenhuma rodada válida" python3 "${E}/extrai_acoplado.py" "${T}/so"
+
+# --- 6. compara_troca.py e mede_rota_oceano.py ----------------------------------
+# Campo igual a sin(lat)**2, de média global 1/3; 1 e 0,5 grau; primeiro
+# monan2_import só com terra, como nas rodadas de verdade.
+echo "compara_troca.py e mede_rota_oceano.py"
+if python3 -c 'import numpy, scipy' 2> /dev/null; then
+  python3 - "${T}" << 'PY'
+import sys
+from pathlib import Path
+import numpy as np
+from scipy.io import netcdf_file
+t = Path(sys.argv[1])
+def grava(arq, n, campos):
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    with netcdf_file(str(arq), "w") as nc:
+        nc.createDimension("lat", 180 * n); nc.createDimension("lon", 360 * n)
+        nc.createVariable("lat", "f8", ("lat",))[:] = (np.arange(180 * n) + 0.5) / n - 90
+        nc.createVariable("lon", "f8", ("lon",))[:] = (np.arange(360 * n) + 0.5) / n
+        for nome, v in campos.items():
+            nc.createVariable(nome, "f4", ("lat", "lon"))[:] = v
+for d, n in (("t1", 1), ("t2", 2)):
+    lat = np.radians((np.arange(180 * n) + 0.5) / n - 90)[:, None]
+    campo = np.repeat(np.sin(lat) ** 2, 360 * n, axis=1); um = np.ones_like(campo)
+    for h in (0, 1, 2):
+        grava(t / d / "diag_import" / f"mom6_import_2026032{h}_000000.nc", n, {"Foxx_sen": campo, "Sx_omask": um})
+        grava(t / d / "diag_import" / f"monan2_import_2026032{h}_000000.nc", 1, {"So_t": um * 0 + (-9.99e20 if h == 0 else 290)
+              if n == 1 else np.full((180, 360), -9.99e20 if h == 0 else 291), "Sx_omask": np.full((180, 360), float(h > 0))})
+with netcdf_file(str(t / "hgrid.nc"), "w") as nc:      # células de 2 x 1 grau, de -80 a 80
+    nc.createDimension("nyp", 321); nc.createDimension("nxp", 361)
+    x, y = np.meshgrid(np.linspace(-280, 80, 361), np.linspace(-80, 80, 321))
+    for nome, v in (("x", x), ("y", y)):
+        nc.createVariable(nome, "f8", ("nyp", "nxp"))[:] = v
+PY
+  troca_ok() { python3 "${E}/compara_troca.py" "${T}/t1" "${T}/t2" > "${T}/troca.txt" &&
+    tem "${T}/troca.txt" 'fora da comparação: monan2_import_20260320_000000.nc$' &&
+    tem "${T}/troca.txt" '^### monan2_import: média dos 2 horários' &&
+    tem "${T}/troca.txt" '^\| So_t \| 290 \| 291 \| 1 \| 1 \| .* \| 2 \|$' &&
+    tem "${T}/troca.txt" '^\| Foxx_sen \| 0\.333[0-9]+ \| 0\.333[0-9]+ \| .* \| 3 \|$' && ! grep -qw nan "${T}/troca.txt"; }
+  passa "pula o horário só com terra e não devolve NaN" troca_ok
+  rota_ok() { python3 "${E}/mede_rota_oceano.py" "${T}/t1" "${T}/t2" --hgrid "${T}/$1" > "${T}/rota.txt" &&
+    [[ $(grep -cE '^\| Foxx_sen \| 0\.323[0-9]* ' "${T}/rota.txt") == 2 ]] && tem "${T}/rota.txt" 'células de mar: 0.00 %'; }
+  passa "média na área da célula igual à exata (0,3233)" rota_ok hgrid.nc
+  nccopy -k nc4 "${T}/hgrid.nc" "${T}/hgrid4.nc"
+  passa "lê o ocean_hgrid.nc em NetCDF-4" rota_ok hgrid4.nc
+else
+  echo "  numpy ou scipy ausente: conferência não feita"
+fi
 
 echo
 if (( nfalhas )); then echo "${nfalhas} conferência(s) falharam"; exit 1; fi
