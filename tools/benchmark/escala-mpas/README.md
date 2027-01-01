@@ -156,6 +156,7 @@ Na Jaci (01/01/2027), a validação de 1° deu PASS, com 73 arquivos iguais, a 1
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 512 | 1° | 4,3 | 2,0 | 0,4 | 3,0 | 0,22 | 33,4 | 162,0 | 34,8 |
 | 512 | 0,5° | 8,1 | 3,1 | 3,1 | 8,3 | 0,37 | 36,2 | 173,9 | 46,6 |
+| 512 | 0,5°, conservativa (2 rodadas) | 7,8 | 2,7 | 3,1 | 8,0 | 0,27 | 36,0 | 173,0 | 45,7 |
 | 1024 | 1° | 5,0 | 2,6 | 0,4 | 3,2 | 1,13 | 33,7 | 111,6 | 43,3 |
 | 1024 | 0,5° | 8,8 | 3,6 | 3,2 | 8,7 | 1,09 | 38,0 | 121,4 | 53,2 |
 
@@ -200,10 +201,23 @@ Diferença entre o ponto que a rota usa e a média na área de cada célula do o
 
 Refinar a grade de troca, sozinho, não melhora o que o oceano recebe. A opção `--conservativo` do `prepara_acoplado.py` passa a rota para `conserve,nearest_stod` em `&nuopc_regrid`, sem recompilar. Uma rodada em 0,5° com 512 PETs (job 938101), contra a rep1 com o vizinho mais próximo: total de 173,3 s (173,9 na média de três), energia cinética do oceano 0,10 % menor depois de 24 horas, massa, sal e temperatura médios iguais nos dígitos impressos, e TSM entregue à atmosfera com RMS de 0,31 K no primeiro horário.
 
-**Costa.** O mediador zera os fluxos nas caixas de terra antes da rota, que não usa máscara. Com a média na área, esses zeros entrariam nas células costeiras, e o fluxo delas cairia na proporção da terra: um erro sistemático, e não de amostragem. Foi o que aconteceu na rodada do job 938101. Em 0,5°, as caixas de terra somam 0,35 % da área das células de mar, concentradas na costa. O `mede_rota_oceano.py` mede a perda. O mediador agora a corrige (`average_fluxes_over_sea`, em `med_export.F90`): divide cada um desses fluxos pela parte de mar da célula, e o oceano recebe a média só das caixas de mar. Com o vizinho mais próximo, a parte de mar é 0 ou 1 e nada muda. A linha de base de 0,5° tem de ser criada com um executável que já traga a correção.
+**Costa.** O mediador zera os fluxos nas caixas de terra antes da rota, que não usa máscara. Com a média na área, esses zeros entrariam nas células costeiras, e o fluxo delas cairia na proporção da terra: um erro sistemático, e não de amostragem. Foi o que aconteceu na rodada do job 938101. Em 0,5°, as caixas de terra somam 0,35 % da área das células de mar, concentradas na costa. O `mede_rota_oceano.py` mede a perda. O mediador agora a corrige (`average_fluxes_over_sea`, em `med_export.F90`): divide cada um desses fluxos pela parte de mar da célula, e o oceano recebe a média só das caixas de mar. Com o vizinho mais próximo, a parte de mar é 0 ou 1 e nada muda.
+
+Perda que a correção evita, calculada pelo `mede_rota_oceano.py` com os campos da grade de troca da própria rodada (24 horários, 0,5°); não é a diferença entre duas rodadas. São 902 das 19 303 células de mar (4,7 %), com parte de terra de 8,8 % na mediana, 20,8 % no percentil 90 e 67,7 % no máximo:
+
+| Fluxo [W/m²] | Média na costa | Perda na costa | Perda na média de todo o mar |
+| --- | ---: | ---: | ---: |
+| Onda curta | 176,5 | 21,5 | 0,66 |
+| Calor líquido | 15,4 | 3,1 | 0,09 |
+
+Em um dia, o efeito no estado é pequeno: com e sem a correção, a TSM entregue à atmosfera tem RMS de 0,05 K e viés perto de zero. Uma rodada de um dia não mostra o efeito acumulado.
+
+**Validação na Jaci (01/01/2027, commit `dd65a9b`).** Em 1° a 60 km, com 512 PETs na atmosfera: PASS contra a `ACOP60-P0512`, 73 arquivos iguais. Em 0,5° com a rota conservativa: linha de base nova, **`ACOP60-T05C-P0512`** (512 + 36 + 4 PETs), e a repetição deu PASS, 73 arquivos iguais. É a configuração adotada para as rodadas a 60 km. Com 1024 PETs, a rota conservativa não foi medida.
 
 A rota também leva So_t, Sx_tsfc, a máscara, a rugosidade e os fluxos do gelo: trocar o método muda o oceano, o gelo e a atmosfera. O padrão do acoplador não muda (1°, vizinho mais próximo).
 
 ```bash
 python3 $E/prepara_acoplado.py ... --pets 512 --troca 0.5 --conservativo --dest DEST
+# conferência de uma mudança que não deve alterar resultados, no diretório C1 da rodada:
+bash $COUPLER_ROOT/tools/dev/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $REF/baseline
 ```
