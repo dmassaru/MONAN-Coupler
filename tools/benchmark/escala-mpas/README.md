@@ -75,7 +75,7 @@ Sem `x1.163842.static.nc`, a etapa `static` do `gera_init_malha.py` o cria a par
 
 ## 6. Sistema acoplado (C1) com a atmosfera a 60 km
 
-Mede o custo do cap da atmosfera com mais PETs, que a estimativa da janela de 2 horas supõe crescer na mesma proporção que eles (7,5 s × PETs ÷ 128 por dia simulado). O oceano e o gelo ficam na grade atual. **Ainda não rodado na Jaci**; os scripts foram testados com arquivos fictícios (`tests/scripts/confere-escala-acoplado.bash`).
+Mede o custo do cap da atmosfera com mais PETs, que a estimativa da janela de 2 horas supõe crescer na mesma proporção que eles (7,5 s × PETs ÷ 128 por dia simulado). O oceano e o gelo ficam na grade atual. Rodado na Jaci em 01/01/2027: cap de 9,5, 15,2 e 26,9 s com 128, 256 e 512 PETs (3 rodadas cada) e de 49,4 s com 1024 (1 rodada). Conferência local em `tests/scripts/confere-escala-acoplado.bash`.
 
 ```bash
 # diretórios p0128 a p1024, com rep1 a rep3; a base é um acoplado de 120 km limpo
@@ -99,3 +99,25 @@ Três pontos do acoplador condicionam o preparo:
 | `run_esmApp.jaci` põe até 256 ranks por nó | `--ppn-atm 128` repete a ocupação do C0 |
 
 O cap é o Run da atmosfera no PET 0 menos o trabalho do MPAS na mesma rodada. Por isso, não inclui a espera pelo oceano, que entra só no tempo total.
+
+### 6.1 Falha da rede com 1064 PETs
+
+Duas das três primeiras rodadas com 1024 + 36 + 4 PETs abortaram (sinal 6) na primeira troca:
+
+```
+cxip_ux_onload_cb() ... [Fatal] LE resources not recovered during flow control.
+FI_CXI_RX_MATCH_MODE=[hybrid|software] is required
+```
+
+Não é falta de memória, apesar da dica do `run_esmApp.jaci`. As placas da rede têm um número limitado de entradas (LE) para receber mensagens, e ele se esgotou enquanto o mediador calculava os pesos da rota `ocn2atm_landmask` (`ESMF_FieldRegridStore`). No modo `hybrid`, a recepção passa a ser feita por software quando as entradas acabam. O `roda-c1-perfil.sh` leva a variável até o job e a anota no `benchmark.info`:
+
+```bash
+python3 $E/prepara_acoplado.py ... --pets 1024 --dest $REF/acoplado-60km-hybrid
+cd $REF/acoplado-60km-hybrid/p1024/rep1/C1
+FI_CXI_RX_MATCH_MODE=hybrid bash $B/roda-c1-perfil.sh -n 1064 --ppn-atm 128
+
+# o ponto de 1024 do segundo diretório substitui o do primeiro
+python3 $E/extrai_acoplado.py $REF/acoplado-60km $REF/acoplado-60km-hybrid --c0 $REF/escala-60km
+```
+
+Falta confirmar na Jaci que o modo `hybrid` elimina a falha. Se confirmar, rodadas operacionais com cerca de 1000 PETs ou mais precisarão da variável no `run_esmApp.jaci`, que este benchmark não altera.

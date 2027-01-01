@@ -12,7 +12,8 @@
 #   1. o preparo: malha, link de nome fixo, PETs, benchmark.info e as recusas;
 #   2. regdecomp igual a cpl_regdecomp (cpl_grids.F90), com gfortran;
 #   3. o run_esmApp.jaci verdadeiro, com --check: nós e ranks por nó;
-#   4. a extração, com perfis e logs fictícios de tempos conhecidos.
+#   4. o roda-c1-perfil.sh: FI_CXI_RX_MATCH_MODE chega ao job;
+#   5. a extração, com perfis e logs fictícios de tempos conhecidos.
 #
 # Precisa de ncgen, ncdump (netcdf-bin) e gpmetis (metis); gfortran para 2.
 # Uso (na raiz do repositório): tests/scripts/confere-escala-acoplado.bash
@@ -189,12 +190,35 @@ passa "1024 + 36 + 4: 8 nós de 128, mais 2" checa p1024 1064 \
 passa "usa a partição nova" grep -q 'x1.163842.graph.info.part.1024' "${T}/check"
 passa "128 + 36 + 4: 1 nó de 128, mais 2" checa p0128 168 'select=1:ncpus=128:mpiprocs=128+1:ncpus=36'
 
-# --- 4. Extração ----------------------------------------------------------------
+# --- 4. roda-c1-perfil.sh ---------------------------------------------------------
+# qsub, qstat e sleep fictícios; o .pbs é o do run_esmApp.jaci verdadeiro.
+echo "roda-c1-perfil.sh"
+mkdir "${T}/pbs"
+printf '#!/bin/bash\necho 1.teste\n' > "${T}/pbs/qsub"
+printf '#!/bin/bash\necho "    job_state = F"; echo "    Exit_status = 0"\n' > "${T}/pbs/qstat"
+printf '#!/bin/bash\n' > "${T}/pbs/sleep"; chmod +x "${T}"/pbs/*
+roda() {   # roda DIR [VAR=valor]
+  (cd "$1" && env "${@:2}" PATH="${T}/pbs:${PATH}" ESMAPP_BIN="${T}/esmApp" COUPLER_ROOT="${RAIZ}" USER=teste \
+    timeout 60 bash "${RAIZ}/tools/benchmark/custo-base/roda-c1-perfil.sh" -n 1064 --ppn-atm 128) > "${T}/roda.txt" 2>&1
+  [[ -f "$1/esmApp-integrado.pbs" ]] || { cat "${T}/roda.txt"; return 1; }
+}
+H="${T}/hybrid"; prep --dest "${H}" --pets 1024 --reps 1 > /dev/null
+modo() { roda "${H}/p1024/rep1/C1" FI_CXI_RX_MATCH_MODE=hybrid && grep -qx 'rede_modo=hybrid' "${H}/p1024/rep1/benchmark.info" &&
+  awk '/^export FI_CXI_RX_MATCH_MODE=hybrid$/ { a = NR } /^exec bash/ { b = NR } END { exit !(a && a < b) }' \
+    "${H}/p1024/rep1/C1/esmApp-integrado.pbs"; }
+passa "modo hybrid no .pbs, antes do exec, e no benchmark.info" modo
+padrao() { roda "${A}/p1024/rep3/C1" && grep -q ESMF_RUNTIME_PROFILE=ON "${A}/p1024/rep3/C1/esmApp-integrado.pbs" &&
+  ! grep -q FI_CXI "${A}/p1024/rep3/C1/esmApp-integrado.pbs" "${A}/p1024/rep3/benchmark.info"; }
+passa "sem a variável, nada muda no job" padrao
+recusa "recusa modo desconhecido" "use hardware, hybrid ou software" env FI_CXI_RX_MATCH_MODE=hibrido \
+  bash -c "cd '${A}/p1024/rep2/C1' && bash '${RAIZ}/tools/benchmark/custo-base/roda-c1-perfil.sh' -n 1064"
+
+# --- 5. Extração ----------------------------------------------------------------
 # Tempos conhecidos, com m = PETs / 128: trabalho = 288 x 1,5 / m + 2;
 # cap = 2 + 6 m, com 2 m de importação e 4 m de exportação.
 echo "extrai_acoplado.py"
 falsa() {   # falsa PONTO REP PETS [passos]
-  local c="${A}/$1/$2/C1"; mkdir -p "$c/logs"
+  local c="${RZ:-${A}}/$1/$2/C1"; mkdir -p "$c/logs"
   python3 - "$c" "$3" "${4:-288}" << 'PY'
 import sys
 from pathlib import Path
@@ -250,6 +274,12 @@ assert q[1024]["limita_medido"] == "atmosfera" and q[512]["rodadas"] == 1
 PY
 }
 passa "cap, parcelas, reta e janela conferem" valores
+RZ="${H}" falsa p1024 rep1 1024
+passa "junta o ponto refeito em outro destino" python3 "${E}/extrai_acoplado.py" "${A}" "${H}" --c0 "${C}"
+juntou() { tem "${A}/acoplado.md" '1024 PETs: rede no modo `hybrid`' &&
+  tem "${A}/acoplado.md" '1024 PETs: as rodadas acima substituem 1 anterior.* modo padrão, com cap de 50,0 s' &&
+  [[ "$(grep -c '^| 1024 ' "${A}/acoplado.md")" == 3 ]]; }
+passa "mostra o modo da rede e o cap substituído" juntou
 cp "${A}/acoplado.md" "${ACOPLADO_MD:-/dev/null}"
 mkdir "${T}/so"; cp -r "${T}/a2/p0128" "${T}/a2/acoplado.info" "${T}/so/"
 recusa "para se nada rodou" "nenhuma rodada válida" python3 "${E}/extrai_acoplado.py" "${T}/so"

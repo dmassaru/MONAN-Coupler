@@ -8,7 +8,11 @@ hipótese da estimativa (7,5 s x PETs / 128 por dia simulado), os demais tempos
 do acoplado e a janela de 2 horas refeita com o cap medido.
 
 Uso: module load cray-python
-     python3 extrai_acoplado.py DIR [--c0 DIR_DO_PREPARA_ESCALA]
+     python3 extrai_acoplado.py DIR [DIR2 ...] [--c0 DIR_DO_PREPARA_ESCALA]
+
+Com mais de um DIR, um ponto repetido vale o do último: serve para refazer um
+número de PETs em outro destino. O relatório é gravado no primeiro DIR e mostra
+o cap das rodadas substituídas.
 
 INPE / CGCT / DIMNT, GT Acoplamento de Modelos
 """
@@ -68,7 +72,8 @@ def le_rodada(d: Path, c0: Optional[Path], passos: int) -> Optional[Dict[str, fl
            "run_atm_s": dec["run_mpas_c1_s"], "transferencia_s": dec["custo_conectores_s"],
            "total_s": dec["parede_c1_s"], "c0_total_s": dec["parede_c0_s"] if c0 else None,
            "c0_trabalho_s": dec["trabalho_mpas_c0_s"] if c0 else None,
-           "trocas": dados["passos_acoplamento"]}
+           "trocas": dados["passos_acoplamento"],
+           "rede": dados["benchmark_info"].get("rede_modo", "padrão")}
     for nome in ("OCN", "ICE", "MED"):
         out[f"run_{nome.lower()}_s"] = comp[nome]["run_s"] if nome in comp else None
     out["init_s"] = comp["ESM"]["init_s"] if "ESM" in comp else None
@@ -95,11 +100,24 @@ def coleta(raiz: Path, c0: Optional[Path], info: Dict[str, str]) -> List[Dict]:
         if not rodadas:
             print(f"AVISO: {d.name} sem rodada válida", file=sys.stderr)
             continue
-        pt: Dict = {k: media([r[k] for r in rodadas]) for k in rodadas[0]}
+        pt: Dict = {k: media([r[k] for r in rodadas]) for k in rodadas[0] if k != "rede"}
+        pt["rede"] = " e ".join(sorted({r["rede"] for r in rodadas}))
         caps = [r["cap_s"] for r in rodadas]
         pt.update(pets=int(d.name[1:]), rodadas=len(rodadas), cap_amplitude_s=max(caps) - min(caps))
         pontos.append(pt)
     return sorted(pontos, key=lambda q: q["pets"])
+
+
+def junta(grupos: List[List[Dict]]) -> List[Dict]:
+    """Um ponto por número de PETs: o do último grupo que o tem."""
+    final: Dict[int, Dict] = {}
+    for grupo in grupos:
+        for q in grupo:
+            velho = final.get(q["pets"])
+            q["substituidos"] = (velho["substituidos"] + [
+                {k: velho[k] for k in ("rodadas", "rede", "cap_s", "total_s")}]) if velho else []
+            final[q["pets"]] = q
+    return [final[p] for p in sorted(final)]
 
 
 def deriva(pontos: List[Dict]) -> None:
@@ -150,6 +168,13 @@ def relatorio(info: Dict[str, str], pontos: List[Dict], reta: Optional[Tuple[flo
           "Importação e exportação são os máximos entre os PETs das regiões `ATM:import` e `ATM:export`; "
           "a soma pode não fechar com o cap, porque inclui a espera entre PETs e deixa de fora a gravação "
           f"do diagnóstico. Hipótese: {br(CAP_POR_M)} s × PETs ÷ {PPN}.", ""]
+    for q in pontos:
+        if q["rede"] != "padrão":
+            L += [f"{q['pets']} PETs: rede no modo `{q['rede']}` (`FI_CXI_RX_MATCH_MODE`).", ""]
+        for v in q["substituidos"]:
+            L += [f"{q['pets']} PETs: as rodadas acima substituem {v['rodadas']} anterior(es), no modo "
+                  f"{v['rede']}, com cap de {br(v['cap_s'])} s e total de {br(v['total_s'])} s; agora, "
+                  f"{br(q['cap_s'])} s e {br(q['total_s'])} s.", ""]
     if reta:
         sinal = "+" if reta[1] >= 0 else "-"
         L += [f"Reta ajustada aos pontos: cap = {br(reta[0])} {sinal} {br(abs(reta[1]), 2)} × (PETs ÷ {PPN}). "
@@ -176,12 +201,19 @@ def relatorio(info: Dict[str, str], pontos: List[Dict], reta: Optional[Tuple[flo
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("dir", type=Path)
+    p.add_argument("dir", type=Path, nargs="+")
     p.add_argument("--c0", type=Path, help="rodadas do C0 na mesma malha (prepara_escala.py)")
     a = p.parse_args()
-    raiz = a.dir.resolve()
-    info = le_info(raiz)
-    pontos = coleta(raiz, a.c0.resolve() if a.c0 else None, info)
+    raizes = [d.resolve() for d in a.dir]
+    raiz = raizes[0]
+    infos = [le_info(d) for d in raizes]
+    info = infos[0]
+    for d, outro in zip(raizes, infos):
+        difere = [k for k in ("malha", "passos", "ocn", "ice") if outro.get(k) != info.get(k)]
+        if difere:
+            sys.exit(f"ERRO: {d} difere de {raiz} em: {', '.join(difere)}")
+    c0 = a.c0.resolve() if a.c0 else None
+    pontos = junta([coleta(d, c0, info) for d in raizes])
     if not pontos:
         sys.exit("ERRO: nenhuma rodada válida")
     deriva(pontos)
