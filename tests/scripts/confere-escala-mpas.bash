@@ -162,7 +162,9 @@ assert open("GRIBFILE.AAA", "rb").read(4) == b"GRIB"; open("Vtable").close()
 r = lambda b: struct.pack(">i", len(b)) + b + struct.pack(">i", len(b))
 sup = "PSFC PMSL SKINTEMP SOILHGT LANDSEA SEAICE SNOW SNOWH ST000010 ST010040 ST040100 ST100200 SM000010 SM010040 SM040100 SM100200".split()
 campos = [(c, v) for v in (200100., 100000., 50000.) for c in ("TT", "UU", "VV", "RH")]
-campos += [("GHT", v) for v in (100000., 50000.)] + [(c, 200100.) for c in sup]
+import os
+altura = os.environ.get("ALTURA_FALSA", "HGT")   # nome gravado pela Vtable.GFS
+campos += [(altura, v) for v in (100000., 50000.)] + [(c, 200100.) for c in sup]
 with open(f"{prefixo}:{data[:13]}", "wb") as f:
     for c, v in campos:
         t = lambda s, k: s.encode().ljust(k)
@@ -180,6 +182,10 @@ passa "gera FILE:2026-03-29_00 (prefixo da referência)" gfs gera --grib "${T}/b
 passa "confere o arquivo gerado" gfs confere --arquivo "${T}/met/FILE:2026-03-29_00"
 cp "${T}/saida" "${T}/saida.gfs"
 passa "avisa config_nfglevels menor que os níveis" grep -q 'usará 3' "${T}/saida.gfs"
+passa "aceita a altura como GHT" env ALTURA_FALSA=GHT python3 "${E}/gera_gfs_wps.py" gera \
+      --ref-init "${B}/x1.642.init.nc" --grib "${T}/bom.grib2" --wps "${W}" --dest "${T}/mg"
+recusa "recusa arquivo sem altura" "GHT ou HGT" env ALTURA_FALSA=XXX python3 "${E}/gera_gfs_wps.py" gera \
+       --ref-init "${B}/x1.642.init.nc" --grib "${T}/bom.grib2" --wps "${W}" --dest "${T}/mx"
 recusa "recusa GRIB de outra data" "2026-03-30" gfs gera --grib "${T}/dia.grib2" --wps "${W}" --dest "${T}/m2"
 recusa "recusa GRIB incompleto" "incompleto" gfs gera --grib "${T}/corte.grib2" --wps "${W}" --dest "${T}/m3"
 head -c 900 "${T}/met/FILE:2026-03-29_00" > "${T}/cortado"
