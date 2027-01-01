@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import List
+from typing import List, NamedTuple
 
 import mpas_arquivos as ma
 from mpas_arquivos import aviso, info, morre, ok
@@ -123,27 +123,18 @@ def particoes(a, malha: str, entradas: Path) -> None:
     ok("partições conferidas: uma linha por célula e nenhuma parte vazia")
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--base", type=Path, required=True, help="diretório C0 que já rodou")
-    p.add_argument("--init", type=Path, required=True)
-    p.add_argument("--graph", type=Path, required=True)
-    p.add_argument("--exe", type=Path, required=True, help="atmosphere_model autônomo, em precisão dupla")
-    p.add_argument("--dest", type=Path, required=True)
-    p.add_argument("--pets", type=int, nargs="+", default=[128, 256, 512, 1024])
-    p.add_argument("--reps", type=int, default=3)
-    p.add_argument("--dt", type=int, default=300, help="config_dt [s]")
-    p.add_argument("--dx", type=int, default=60000, help="config_len_disp [m]")
-    a = p.parse_args()
-    for f in (a.base, a.init, a.graph, a.exe):
-        if not f.exists():
-            morre(f"{f} não existe")
-    if a.dest.exists():
-        morre(f"{a.dest} já existe; use outro --dest")
-    if 86400 % a.dt:
-        morre("--dt tem de dividir 86400 s")
+class Configuracao(NamedTuple):
+    namelist: str
+    streams: str
+    malha_antiga: str
+    malha: str
+    celulas: int
 
-    print("\n== Conferência das entradas ==")
+
+def configura_malha(a) -> Configuracao:
+    """Confere o init.nc novo contra a base e adapta namelist e streams.
+    Serve também ao acoplado (prepara_acoplado.py). Usa a.base, a.init, a.dt
+    e a.dx."""
     antigos = sorted(a.base.glob("x1.*.init.nc"))
     if len(antigos) != 1:
         morre(f"esperado um x1.*.init.nc em {a.base}; achados: {len(antigos)}")
@@ -166,6 +157,31 @@ def main() -> None:
     streams = streams_ativos(nml, ma.streams_le(streams_txt))
     confere_streams(streams, a.init)
     confere_intervalos(nml, streams, a.dt)
+    return Configuracao(nml, streams_txt, malha_antiga, malha, n)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base", type=Path, required=True, help="diretório C0 que já rodou")
+    p.add_argument("--init", type=Path, required=True)
+    p.add_argument("--graph", type=Path, required=True)
+    p.add_argument("--exe", type=Path, required=True, help="atmosphere_model autônomo, em precisão dupla")
+    p.add_argument("--dest", type=Path, required=True)
+    p.add_argument("--pets", type=int, nargs="+", default=[128, 256, 512, 1024])
+    p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--dt", type=int, default=300, help="config_dt [s]")
+    p.add_argument("--dx", type=int, default=60000, help="config_len_disp [m]")
+    a = p.parse_args()
+    for f in (a.base, a.init, a.graph, a.exe):
+        if not f.exists():
+            morre(f"{f} não existe")
+    if a.dest.exists():
+        morre(f"{a.dest} já existe; use outro --dest")
+    if 86400 % a.dt:
+        morre("--dt tem de dividir 86400 s")
+
+    print("\n== Conferência das entradas ==")
+    nml, streams_txt, malha_antiga, malha, n = configura_malha(a)
 
     print("\n== Partições ==")
     a.dest.mkdir(parents=True)
