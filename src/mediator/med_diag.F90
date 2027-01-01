@@ -34,7 +34,7 @@
 
 module med_diag_mod
   use ESMF
-  use coupler_constants_mod, only: ATM_NX, ATM_NY
+  use coupler_config_mod, only: cfg_exchange_nx, cfg_exchange_ny
   use coupler_log_mod, only: COMP_MED, log_debug, log_warning, log_report
   use diag_bitsum_mod, only: diag_bitsum_log
   use cpl_grids_mod, only: center_lon_east0, center_lat_east0
@@ -60,7 +60,7 @@ contains
   !> @brief Resumo da forçante atmosférica reunida na grade ATM, no primeiro
   !! passo, só no PET 0: células com valor e faixa de cada campo.
   !!
-  !! Espera-se uas com valor em mais de 30000 das 64800 células (cobertura
+  !! Espera-se uas com valor em quase todas as células da grade (cobertura
   !! global). Só com log_level='debug'.
   !!
   !! @param[in]    uas_g..lwdn_g     forçantes na grade ATM global
@@ -88,7 +88,7 @@ contains
     first_call_diag = .false.
 
     write(msg,'(A,I0,A,I0,A,F9.4,A,F9.4)') 'uas nonzero=', &
-      count(abs(uas_g) > 1.0e-10_ESMF_KIND_R8), '/', ATM_NX*ATM_NY, &
+      count(abs(uas_g) > 1.0e-10_ESMF_KIND_R8), '/', cfg_exchange_nx*cfg_exchange_ny, &
       ' min=', minval(uas_g), ' max=', maxval(uas_g)
     call log_debug(COMP_MED, DIAG_ATM//trim(msg))
     write(msg,'(A,I0,A,F9.3,A,F9.3)') 'tas nonzero>100K=', &
@@ -312,8 +312,8 @@ contains
     do jj_geo = lbound(p_ifrac_out,2), ubound(p_ifrac_out,2)
       do ii_geo = lbound(p_ifrac_out,1), ubound(p_ifrac_out,1)
         if (p_ifrac_out(ii_geo,jj_geo) > 0.05_ESMF_KIND_R8) then
-            lon_here = center_lon_east0(ii_geo, ATM_NX)
-            lat_here = center_lat_east0(jj_geo, ATM_NY)
+            lon_here = center_lon_east0(ii_geo, cfg_exchange_nx)
+            lat_here = center_lat_east0(jj_geo, cfg_exchange_ny)
             if (abs(lat_here) < LAT_MAX_ICE) then
               n_bad_geo = n_bad_geo + 1
               if (lat_bad < -900.0_ESMF_KIND_R8) then

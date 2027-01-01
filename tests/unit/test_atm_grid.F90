@@ -35,13 +35,13 @@
 !! PASSARAM" ou o número de falhas; termina com código 1 se algum falhar.
 program test_atm_grid
   use ESMF, only: ESMF_KIND_R8
-  use coupler_constants_mod, only: ATM_NX, ATM_NY
   use mpas_atm_types_mod, only: MPAS_RKIND
   use mpas_cell_binning_mod, only: bin_cells_local, fill_empty_bins, &
     pack_touched_boxes, add_packed_boxes, PACK_SIZE
   implicit none
 
   integer, parameter :: R8 = ESMF_KIND_R8
+  integer, parameter :: ATM_NX = 360, ATM_NY = 180   ! grade de 1 grau
   real(R8), parameter :: TOL = 1.0e-12_R8
   integer, parameter :: NCEL = 7
   real(R8), parameter :: DEGREE = acos(-1.0_R8) / 180.0_R8

@@ -390,13 +390,13 @@ Esquema de todas as rotas: `esmf`. Esquema, métodos e opções de uma rota pode
 | Malha | Componente | Tipo | Descrição |
 | --- | --- | --- | --- |
 | `mpas` | ATM | voronoi | celulas do MONAN-A (x1.40962) |
-| `atm_cap` | ATM | latlon | grade do cap atmosferico, 1 grau |
+| `atm_cap` | ATM | latlon | grade de troca, no cap atmosferico |
 | `datm` | ATM | latlon | grade do DATM (JRA55, 640 x 320) |
 | `ocn_mom6` | OCN | tripolar | grade do MOM6 |
 | `docn` | OCN | latlon | grade do DOCN, conforme o arquivo |
 | `ice_sis2` | ICE | tripolar | grade do SIS2 |
 | `veg_synth` | VEG | latlon | grade da vegetacao sintetica, a de atm_cap |
-| `atm_med` | MED | latlon | malha de fluxo do mediador, 1 grau |
+| `atm_med` | MED | latlon | grade de troca, no mediador (fluxo) |
 | `ocn_med` | MED | tripolar | oceano no mediador |
 
 ## 7. Campos

@@ -10,8 +10,9 @@
 module med_ocean_mod
   use ESMF
   use netcdf
-  use coupler_constants_mod, only: ATM_NX, ATM_NY, SI_IFRAC_DECAY, T_FREEZE_SEAWATER
-  use coupler_config_mod, only: cfg_docn_nx, cfg_docn_ny, cfg_use_docn_ice, &
+  use coupler_constants_mod, only: SI_IFRAC_DECAY, T_FREEZE_SEAWATER
+  use coupler_config_mod, only: cfg_exchange_nx, cfg_exchange_ny, &
+                                cfg_docn_nx, cfg_docn_ny, cfg_use_docn_ice, &
                                 cfg_docn_ice_init_only, &
                                 cfg_docn_ice_file, cfg_docn_ice_varname, &
                                 cfg_docn_ice_pct, cfg_docn_dt_data, &
@@ -308,7 +309,7 @@ contains
   !!   1. PET0 abre o NetCDF, lê snapshots [tidx0, tidx1], interpola
   !!      linearmente e broadcast via ESMF_VMBroadcast.
   !!   2. Nearest-neighbor: converte coordenadas da grade ATM interna
-  !!      (360×180, centros em lon=(i-0.5)*dx, lat=(j-0.5)*dy-90)
+  !!      (grade de troca, centros em lon=(i-0.5)*dx, lat=(j-0.5)*dy-90)
   !!      em índices OISST.
   !!   3. Copia para ptr(:,:) de is%ice%ifrac.
   subroutine fill_ifrac_from_oisst(is, clock, rc)
@@ -338,7 +339,7 @@ contains
 
     ! Dimensões das grades
     nx_o = cfg_docn_nx;   ny_o = cfg_docn_ny
-    nx_a = ATM_NX;        ny_a = ATM_NY
+    nx_a = cfg_exchange_nx;        ny_a = cfg_exchange_ny
     dx_o = 360.0_ESMF_KIND_R8 / real(nx_o, ESMF_KIND_R8)
     dy_o = 180.0_ESMF_KIND_R8 / real(ny_o, ESMF_KIND_R8)
     dx_a = 360.0_ESMF_KIND_R8 / real(nx_a, ESMF_KIND_R8)
@@ -396,7 +397,7 @@ contains
     f0 = reshape(buf, [nx_o, ny_o])
     deallocate(f1, buf)
 
-    ! Copiar para is%ice%ifrac (grade ATM interna 360×180)
+    ! Copiar para is%ice%ifrac (grade ATM interna)
     call ESMF_FieldGet(is%ice%ifrac, localDeCount=localDeCount_f, rc=rc)
     if (rc /= ESMF_SUCCESS .or. localDeCount_f == 0) then
       rc = ESMF_SUCCESS; deallocate(f0); return

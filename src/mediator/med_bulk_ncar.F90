@@ -17,10 +17,10 @@
 module med_bulk_ncar_mod
 
   use ESMF
-  use coupler_constants_mod, only : GRAV, T_FREEZE_SEAWATER, ATM_NX, ATM_NY, &
+  use coupler_constants_mod, only : GRAV, T_FREEZE_SEAWATER, &
                                     T_ICE_MIN, T_ICE_MAX
 
-  use coupler_config_mod, only: cfg_docn_ice_init_only      ! 1
+  use coupler_config_mod, only: cfg_docn_ice_init_only, cfg_exchange_nx, cfg_exchange_ny
   use coupler_log_mod, only: COMP_MED, log_warning, log_debug, log_debug_enabled
   use med_diag_mod, only: log_ice_stability
   use med_cap_types_mod, only: med_flux_t,           &
@@ -72,7 +72,7 @@ contains
   !! Executa as seções 4 (bulk NCAR) e Charnock do MediatorAdvance.
   !! Os resultados são escritos nos arrays de `fluxo` (med_flux_t).
   !!
-  !! Inputs atmosféricos (grade ATM global 360×180, após MPI_Allreduce):
+  !! Inputs atmosféricos (grade ATM global, após MPI_Allreduce):
   !!   uas, vas:   vento zonal/meridional a 10 m  [m/s]
   !!   tas:        temperatura do ar a 2 m        [K]
   !!   psl:        pressão ao nível do mar        [Pa]
@@ -852,7 +852,7 @@ contains
   end subroutine sw_band
 
   !> @brief Cosseno do zênite solar e albedo da água aberta para feixe direto na
-  !! célula (i,j) da grade ATM 360x180.
+  !! célula (i,j) da grade ATM.
   !!
   !! lat/lon analíticos da grade ATM (mesma formula da criação da grade em
   !! med_init.F90::create_atm_grid). Albedo de Briegleb et al. (1986); o
@@ -870,10 +870,10 @@ contains
     real(ESMF_KIND_R8) :: lat_ij
     real(ESMF_KIND_R8) :: lon_ij
 
-    lon_ij = (real(i,ESMF_KIND_R8)-1.0_ESMF_KIND_R8) * (360.0_ESMF_KIND_R8/ATM_NX) &
-             + 0.5_ESMF_KIND_R8*(360.0_ESMF_KIND_R8/ATM_NX)
-    lat_ij = -90.0_ESMF_KIND_R8 + (real(j,ESMF_KIND_R8)-1.0_ESMF_KIND_R8) * (180.0_ESMF_KIND_R8/ATM_NY) &
-             + 0.5_ESMF_KIND_R8*(180.0_ESMF_KIND_R8/ATM_NY)
+    lon_ij = (real(i,ESMF_KIND_R8)-1.0_ESMF_KIND_R8) * (360.0_ESMF_KIND_R8/cfg_exchange_nx) &
+             + 0.5_ESMF_KIND_R8*(360.0_ESMF_KIND_R8/cfg_exchange_nx)
+    lat_ij = -90.0_ESMF_KIND_R8 + (real(j,ESMF_KIND_R8)-1.0_ESMF_KIND_R8) * (180.0_ESMF_KIND_R8/cfg_exchange_ny) &
+             + 0.5_ESMF_KIND_R8*(180.0_ESMF_KIND_R8/cfg_exchange_ny)
     hour_angle = (PI_ZEN/12.0_ESMF_KIND_R8) * (utc_hour + lon_ij/15.0_ESMF_KIND_R8 - 12.0_ESMF_KIND_R8)
     coszen_ij = sin(lat_ij*PI_ZEN/180.0_ESMF_KIND_R8) * sin(decl) + &
                 cos(lat_ij*PI_ZEN/180.0_ESMF_KIND_R8) * cos(decl) * cos(hour_angle)

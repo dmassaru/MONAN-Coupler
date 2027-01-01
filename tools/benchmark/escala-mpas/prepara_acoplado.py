@@ -85,6 +85,24 @@ def nuopc_troca(texto: str, grupo: str, chave: str, valor: str) -> str:
     return texto[:m.start()] + ma.nml_troca(m.group(1), chave, valor) + texto[m.end():]
 
 
+def nuopc_poe_troca(texto: str, res: float) -> str:
+    """Resolução da grade de troca, exchange_res_deg de &nuopc_atm [grau]. O
+    Fortran aceita de 0,25 a 1 grau com 360/res inteiro e par; um executável
+    anterior à chave para na leitura, e não roda em 1 grau sem avisar."""
+    pontos = 360.0 / res if res > 0 else 0.0
+    if not 0.25 <= res <= 1.0 or abs(pontos - round(pontos)) >= 0.01 or round(pontos) % 2:
+        morre(f"--troca {res:g}: use de 0.25 a 1.0, com 360/valor inteiro e par")
+    m = _re_grupo("nuopc_atm").search(texto)
+    if not m:
+        morre("nuopc.input: grupo &nuopc_atm ausente")
+    if ma.nml_le(m.group(1), "exchange_res_deg"):
+        return nuopc_troca(texto, "nuopc_atm", "exchange_res_deg", f"{res:g}")
+    inicio = re.search(r"^\s*&nuopc_atm\b[^\n]*\n", texto, re.M | re.I)
+    if not inicio:
+        morre("nuopc.input: &nuopc_atm tem de ficar sozinho na linha")
+    return texto[:inicio.end()] + f"  exchange_res_deg = {res:g}\n" + texto[inicio.end():]
+
+
 def confere_nuopc(texto: str, dt: int) -> None:
     if nuopc_le(texto, "nuopc_petlayout", "coupling_mode").lower() != "concurrent":
         morre("nuopc.input: o teste exige coupling_mode = 'concurrent'")
@@ -240,6 +258,8 @@ def main() -> None:
     p.add_argument("--reps", type=int, default=3)
     p.add_argument("--dt", type=int, default=300, help="config_dt [s]")
     p.add_argument("--dx", type=int, default=60000, help="config_len_disp [m], se a base o define")
+    p.add_argument("--troca", type=float, help="resolução da grade de troca [grau], ex.: 0.5; "
+                   "sem ela, vale a da base (1 grau)")
     a = p.parse_args()
     for f in (a.base, a.init, a.graph, *([a.c0] if a.c0 else [])):
         if not f.exists():
@@ -253,6 +273,9 @@ def main() -> None:
     cfg = configura_malha(a)
     nuopc = (a.base / "nuopc.input").read_text()
     confere_nuopc(nuopc, a.dt)
+    if a.troca is not None:
+        nuopc = nuopc_poe_troca(nuopc, a.troca)
+        ok(f"grade de troca de {a.troca:g} grau (exchange_res_deg)")
     if a.c0:
         compara_com_c0(a.c0, cfg.namelist, cfg.streams)
 

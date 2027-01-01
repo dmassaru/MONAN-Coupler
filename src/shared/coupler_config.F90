@@ -11,7 +11,8 @@
 !!                     sequência de execução lida de arquivo (opcional)
 !!   &nuopc_mode       que modelo ocupa cada posição (atm_model, ocn_model,
 !!                     ice_model) e o contorno da atmosfera (atm_boundary)
-!!   &nuopc_atm        malha e diretório de configuração do MONAN-A
+!!   &nuopc_atm        malha e diretório de configuração do MONAN-A e resolução
+!!                     da grade de troca
 !!   &nuopc_netcdf     escrita dos NetCDF exportados pelo cap ATM
 !!   &nuopc_atm_bnd    valores padrão de contorno da atmosfera
 !!   &nuopc_docn       arquivos e grade do oceano de dados (OISST)
@@ -78,6 +79,11 @@ module coupler_config_mod
   character(len=256), public, protected :: cfg_mesh_atm     = 'mpas_mesh.nc'
   character(len=256), public, protected :: cfg_config_dir   = './'
   logical,            public, protected :: cfg_write_diag   = .false.
+  !> Grade regular de troca, a mesma no cap do MONAN-A, no mediador (física
+  !! bulk) e na vegetação sintética: pontos em longitude e em latitude, tirados
+  !! de exchange_res_deg (1 grau por padrão)
+  integer,            public, protected :: cfg_exchange_nx  = 360
+  integer,            public, protected :: cfg_exchange_ny  = 180
 
   ! &nuopc_netcdf
   logical,            public, protected :: cfg_write_netcdf = .true.
@@ -293,6 +299,7 @@ module coupler_config_mod
   type :: atm_group_t
     character(len=256) :: mesh_atm, config_dir
     logical            :: write_diag
+    real               :: exchange_res_deg
   end type atm_group_t
 
   !> Valores de &nuopc_netcdf durante a leitura.
@@ -593,6 +600,7 @@ contains
       valid_config = .false.
 
       if (.not. driver_group_valid(driver, is_root)) return
+      if (.not. atm_group_valid(atm, is_root)) return
       if (.not. docn_group_valid(docn, is_root)) return
       if (.not. petlayout_group_valid(petlayout, is_root)) return
       if (.not. resolve_components(mode_keys, petlayout, is_root, components)) return
@@ -762,12 +770,35 @@ contains
 
     character(len=256) :: mesh_atm, config_dir
     logical            :: write_diag
-    namelist /nuopc_atm/ mesh_atm, config_dir, write_diag
+    real               :: exchange_res_deg
+    namelist /nuopc_atm/ mesh_atm, config_dir, write_diag, exchange_res_deg
 
     mesh_atm = cfg_mesh_atm;  config_dir = cfg_config_dir;  write_diag = cfg_write_diag
+    exchange_res_deg = 360.0 / cfg_exchange_nx
     rewind(unit); read(unit, nml=nuopc_atm, iostat=ios)
-    g = atm_group_t(mesh_atm, config_dir, write_diag)
+    g = atm_group_t(mesh_atm, config_dir, write_diag, exchange_res_deg)
   end subroutine read_atm_group
+
+  !> @brief Regras de &nuopc_atm; escreve a violada: exchange_res_deg entre 0,25
+  !! e 1 grau, com 360 graus em um número par de pontos (a latitude tem a
+  !! metade deles).
+  !!
+  !! @param[in] g        valores do grupo
+  !! @param[in] is_root  verdadeiro no processo 0
+  logical function atm_group_valid(g, is_root) result(ok)
+    type(atm_group_t), intent(in) :: g
+    logical,           intent(in) :: is_root
+    real, parameter :: COUNT_TOL = 0.01   ! folga para resoluções como 0.666667
+    real :: points
+
+    ok = g%exchange_res_deg >= 0.25 .and. g%exchange_res_deg <= 1.0
+    if (ok) then
+      points = 360.0 / g%exchange_res_deg
+      ok = abs(points - nint(points)) < COUNT_TOL .and. mod(nint(points), 2) == 0
+    end if
+    if (.not. ok) call config_error(is_root, 'exchange_res_deg invalido; use de 0.25 a 1.0 grau, ' // &
+                                    'com 360/exchange_res_deg inteiro e par (ex.: 1.0, 0.5, 0.25).')
+  end function atm_group_valid
 
   !> @brief Copia os valores de &nuopc_atm para as variáveis do módulo.
   !!
@@ -775,6 +806,8 @@ contains
   subroutine publish_atm_group(g)
     type(atm_group_t), intent(in) :: g
     cfg_mesh_atm = g%mesh_atm;  cfg_config_dir = g%config_dir;  cfg_write_diag = g%write_diag
+    cfg_exchange_nx = nint(360.0 / g%exchange_res_deg)
+    cfg_exchange_ny = cfg_exchange_nx / 2
   end subroutine publish_atm_group
 
   ! &nuopc_netcdf

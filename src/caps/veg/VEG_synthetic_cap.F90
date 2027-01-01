@@ -9,7 +9,7 @@
 !! em rodízio, o que permite conferir o caminho de ida e volta. A atmosfera
 !! descarta o que recebe (mpas_veg_exchange): a física não muda.
 !!
-!! A grade é a do cap atmosférico (1 grau), para que o conector tenha o
+!! A grade é a do cap atmosférico (a de troca), para que o conector tenha o
 !! mesmo trabalho que tem hoje entre a atmosfera e o mediador. O componente
 !! roda nos PETs da atmosfera, logo depois dela (driver_layout,
 !! run_sequences).
@@ -32,11 +32,11 @@ module veg_synthetic_cap_mod
                           model_label_DataInitialize => label_DataInitialize, &
                           model_label_Advance        => label_Advance,        &
                           model_label_CheckImport    => label_CheckImport
-  use coupler_constants_mod,  only : ATM_NX, ATM_NY
   use coupler_utils_mod,      only : ChkErr, int_to_str
   use coupler_log_mod,        only : COMP_VEG, log_info
   use coupler_trace_mod,      only : trace_enter, trace_exit
-  use coupler_config_mod,     only : cfg_veg, cpl_current_config
+  use coupler_config_mod,     only : cfg_veg, cpl_current_config, &
+                                     cfg_exchange_nx, cfg_exchange_ny
   use veg_config_mod,         only : veg_exchange_due
   use cap_common_mod,         only : cap_initialize_p0, cap_advertise, cap_realize_fields, &
                                      cap_fill_export_initial, cap_stamp_export,            &
@@ -136,7 +136,8 @@ contains
     if (ChkErr(rc, __LINE__, __FILE__)) return
     call ESMF_VMGet(vm, petCount=petCount, rc=rc)
     if (ChkErr(rc, __LINE__, __FILE__)) return
-    call cpl_latlon_grid('veg_synth', ATM_NX, ATM_NY, ORIGIN_WEST180, .false., petCount, grid, rc)
+    call cpl_latlon_grid('veg_synth', cfg_exchange_nx, cfg_exchange_ny, ORIGIN_WEST180, .false., &
+                          petCount, grid, rc)
     if (ChkErr(rc, __LINE__, __FILE__)) return
 
     call field_lists(imp, exp)

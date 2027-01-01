@@ -20,6 +20,8 @@
 #   desigual    3 de ida e 7 de volta, com carga
 #   passo4h     dt_veg = 14400: metade das trocas
 #   junto       shared e sequencial, comparado a junto0 (sem &nuopc_veg)
+#   meio        grade de troca de 0,5 grau, comparado a meio0 (sem &nuopc_veg),
+#               que tem de gravar mom6_import com 720 x 360 pontos
 # Em cada um:
 #   - os arquivos de diagnóstico (monan_export, monan2_import, mom6_import)
 #     têm de ser idênticos, em bytes, aos da rodada sem vegetação;
@@ -115,6 +117,9 @@ prepara() {   # prepara CASO split|shared [linhas de &nuopc_veg]
   atm_pet_count = ${atm}
   ocn_pet_count = ${um}
   ice_pet_count = ${um}
+/
+&nuopc_atm
+  exchange_res_deg = ${RES_TROCA:-1.0}
 /
 &nuopc_netcdf
   write_netcdf = .true.
@@ -212,6 +217,14 @@ caso desigual desligada split  3  7    0 200
 caso passo4h  desligada split  6  6 14400   0
 referencia junto0 shared
 caso junto    junto0    shared 6  6    0   0
+RES_TROCA=0.5
+referencia meio0 split
+for f in "${SAIDA}"/meio0/diag_import/mom6_import_*.nc; do
+  ncdump -h "${f}" | tr -d '\t ' | grep -cE '^(lon=720|lat=360);' | grep -qx 2 \
+    || falha "meio0: ${f##*/} sem 720 x 360 pontos"
+done
+caso meio     meio0     split  6  6    0   0
+RES_TROCA=1.0
 
 echo "--- caso invalido: 21 campos"
 prepara invalido split "  veg_model='synth'

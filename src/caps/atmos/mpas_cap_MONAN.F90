@@ -81,7 +81,7 @@ module mpas_cap_MONAN_mod
     type(mpas_atm_public_type),    pointer :: atm_public => null()
     type(mpas_atm_state_type),     pointer :: atm_state  => null()
     type(atm_ocean_boundary_type), pointer :: atm_bnd    => null()
-    type(ESMF_Grid) :: grid   !< grade regular 360x180 do cap
+    type(ESMF_Grid) :: grid   !< grade regular de troca do cap
     !> Gravador monan_export_*.nc: grade de saída, coordenadas e campos
     !! MPAS guardados. Configurado em InitializeRealize.
     type(mpas_diag_export_t) :: diag_export
@@ -258,7 +258,7 @@ contains
     call ESMF_GridCompSetInternalState(gcomp, wrap, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
 
-    ! 1. ESMF_Grid 360x180 (ANTES de mpas_atm_init)
+    ! 1. ESMF_Grid da grade de troca (ANTES de mpas_atm_init)
     ! ESMF_Grid não usa MOAB (ver mpas_create_grid) e é criada antes do
     ! SMIOL (mpas_atm_init), com o MPI ainda limpo.
     call mpas_create_grid(st%grid, rc)
@@ -643,7 +643,7 @@ contains
       call ESMF_StateGet(importState, itemName=trim(names(i)), &
                          field=field, rc=rc)
       if (ChkErr(rc, __LINE__, u_FILE_u)) return
-      ! PETs sem DE local na grade MPAS (360×180, regDecomp(2)=90) têm
+      ! PETs sem DE local na grade MPAS (grade de troca) têm
       ! localDeCount=0 com 512 PETs (PETs 90-511). ESMF_FieldGet(farrayPtr)
       ! nestes PETs gera "localDe is out of range". Verificar antes de acessar.
       call ESMF_FieldGet(field, localDeCount=localDeCount_imp, rc=rc)
