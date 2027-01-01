@@ -10,8 +10,8 @@
 module med_flux_mod
   use ESMF
   use mpi
-  use coupler_constants_mod, only: ATM_NX, ATM_NY
-  use coupler_config_mod, only: cfg_use_docn_ice, cfg_docn_ice_init_only
+  use coupler_config_mod, only: cfg_exchange_nx, cfg_exchange_ny, cfg_use_docn_ice, &
+                                cfg_docn_ice_init_only
   use med_cap_types_mod, only: MED_InternalState, MED_FIELDS, L_evap, SHUM_OCEAN_DEFAULT
   use med_cap_methods_mod, only: ZeroInternalField, GetFieldPtr, GetFieldPtrOptional
   use med_diag_mod, only: log_atm_forcing_summary
@@ -229,10 +229,10 @@ contains
   !! MPAS não roda, os campos uas, vas, tas, psl, swdn, lwdn, rain, shum,
   !! snow têm fptr=0.0 (do mpas_adapter:state_set_field_1d que zera o
   !! domínio local antes de preencher apenas células Voronoi locais).
-  !! Logo, do globo (360x180=64800 células), apenas a fração coberta por
+  !! Logo, do globo (64800 células com 1 grau), apenas a fração coberta por
   !! PETs com tile MPAS+MED recebe dado real; o resto fica zero.
   !!
-  !! Por isso cada campo e montado num array GLOBAL (1:ATM_NX, 1:ATM_NY),
+  !! Por isso cada campo e montado num array GLOBAL (1:cfg_exchange_nx, 1:cfg_exchange_ny),
   !! reunido por MPI_Allreduce(SUM) sobre tiles disjuntos (ver
   !! allreduce_atm_tile), na ordem uas, vas, tas, psl, swdn, lwdn, rain, shum,
   !! snow. Onde shum_g ficou sem dado (<= 0), vale SHUM_OCEAN_DEFAULT.
@@ -260,10 +260,16 @@ contains
 
     real(ESMF_KIND_R8), allocatable :: tmp_local(:,:)
 
-    allocate(uas_g(ATM_NX,ATM_NY),  vas_g(ATM_NX,ATM_NY),  tas_g(ATM_NX,ATM_NY))
-    allocate(psl_g(ATM_NX,ATM_NY),  swdn_g(ATM_NX,ATM_NY), lwdn_g(ATM_NX,ATM_NY))
-    allocate(rain_g(ATM_NX,ATM_NY), shum_g(ATM_NX,ATM_NY), snow_g(ATM_NX,ATM_NY))
-    allocate(tmp_local(ATM_NX,ATM_NY))
+    allocate(uas_g(cfg_exchange_nx, cfg_exchange_ny), &
+             vas_g(cfg_exchange_nx, cfg_exchange_ny), &
+             tas_g(cfg_exchange_nx, cfg_exchange_ny))
+    allocate(psl_g(cfg_exchange_nx, cfg_exchange_ny), &
+             swdn_g(cfg_exchange_nx, cfg_exchange_ny), &
+             lwdn_g(cfg_exchange_nx, cfg_exchange_ny))
+    allocate(rain_g(cfg_exchange_nx, cfg_exchange_ny), &
+             shum_g(cfg_exchange_nx, cfg_exchange_ny), &
+             snow_g(cfg_exchange_nx, cfg_exchange_ny))
+    allocate(tmp_local(cfg_exchange_nx,cfg_exchange_ny))
 
     call allreduce_atm_tile(uas,  i1, i2, j1, j2, comm, tmp_local, uas_g)
     call allreduce_atm_tile(vas,  i1, i2, j1, j2, comm, tmp_local, vas_g)
@@ -293,22 +299,22 @@ contains
   !! @param[in]  src        campo na grade ATM local (limites preservados)
   !! @param[in]  i1, i2, j1, j2  limites locais do tile
   !! @param[in]  comm       comunicador MPI do mediador
-  !! @param[out] tmp_local  buffer de trabalho (1:ATM_NX, 1:ATM_NY)
-  !! @param[out] dst        campo global (1:ATM_NX, 1:ATM_NY)
+  !! @param[out] tmp_local  buffer de trabalho (1:cfg_exchange_nx, 1:cfg_exchange_ny)
+  !! @param[out] dst        campo global (1:cfg_exchange_nx, 1:cfg_exchange_ny)
   subroutine allreduce_atm_tile(src, i1, i2, j1, j2, comm, tmp_local, dst)
     real(ESMF_KIND_R8), pointer, intent(in) :: src(:,:)
     integer,            intent(in)  :: i1, i2, j1, j2
     integer,            intent(in)  :: comm
-    real(ESMF_KIND_R8), intent(out) :: tmp_local(ATM_NX, ATM_NY)
-    real(ESMF_KIND_R8), intent(out) :: dst(ATM_NX, ATM_NY)
+    real(ESMF_KIND_R8), intent(out) :: tmp_local(cfg_exchange_nx, cfg_exchange_ny)
+    real(ESMF_KIND_R8), intent(out) :: dst(cfg_exchange_nx, cfg_exchange_ny)
 
     integer :: gi, gj, mpi_ierr_g
 
     tmp_local = 0.0_ESMF_KIND_R8
     do gj=j1,j2; do gi=i1,i2
-      if (gi >= 1 .and. gi <= ATM_NX .and. gj >= 1 .and. gj <= ATM_NY) tmp_local(gi,gj) = src(gi,gj)
+      if (gi >= 1 .and. gi <= cfg_exchange_nx .and. gj >= 1 .and. gj <= cfg_exchange_ny) tmp_local(gi,gj) = src(gi,gj)
     end do; end do
-    call MPI_Allreduce(tmp_local, dst, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+    call MPI_Allreduce(tmp_local, dst, cfg_exchange_nx*cfg_exchange_ny, MPI_DOUBLE_PRECISION, &
       MPI_SUM, comm, mpi_ierr_g)
   end subroutine allreduce_atm_tile
 
@@ -334,8 +340,8 @@ contains
       j1 = lbound(fpt_probe,2); j2 = ubound(fpt_probe,2)
       ! Clampar aos limites globais (1..NX_G, 1..NY_G) para evitar acesso
       ! a uas_g fora dos bounds alocados.
-      i1 = max(1, i1); i2 = min(ATM_NX, i2)
-      j1 = max(1, j1); j2 = min(ATM_NY, j2)
+      i1 = max(1, i1); i2 = min(cfg_exchange_nx, i2)
+      j1 = max(1, j1); j2 = min(cfg_exchange_ny, j2)
     else
       ! PET sem DE local: bounds vazios → loops não executam
       i1 = 1; i2 = 0
@@ -411,48 +417,51 @@ contains
     integer :: gi2, gj2, ierr2, ii, jj
 
     nullify(fptr_sen, fptr_evap, fptr_taux, fptr_tauy)
-    allocate(sen_g2(ATM_NX,ATM_NY), lat_g2(ATM_NX,ATM_NY))
-    allocate(taux_g2(ATM_NX,ATM_NY), tauy_g2(ATM_NX,ATM_NY), tmp2(ATM_NX,ATM_NY))
+    allocate(sen_g2(cfg_exchange_nx, cfg_exchange_ny), &
+             lat_g2(cfg_exchange_nx, cfg_exchange_ny))
+    allocate(taux_g2(cfg_exchange_nx, cfg_exchange_ny), &
+             tauy_g2(cfg_exchange_nx, cfg_exchange_ny), &
+             tmp2(cfg_exchange_nx, cfg_exchange_ny))
 
     ! Gather global (mesmo padrão SUM com tiles disjuntos)
     tmp2 = 0.0_ESMF_KIND_R8
     do gj2 = lbound(sen_mpas,2), ubound(sen_mpas,2)
       do gi2 = lbound(sen_mpas,1), ubound(sen_mpas,1)
-        if (gi2 >= 1 .and. gi2 <= ATM_NX .and. gj2 >= 1 .and. gj2 <= ATM_NY) &
+        if (gi2 >= 1 .and. gi2 <= cfg_exchange_nx .and. gj2 >= 1 .and. gj2 <= cfg_exchange_ny) &
           tmp2(gi2,gj2) = sen_mpas(gi2,gj2)
       end do
     end do
-    call MPI_Allreduce(tmp2, sen_g2, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+    call MPI_Allreduce(tmp2, sen_g2, cfg_exchange_nx*cfg_exchange_ny, MPI_DOUBLE_PRECISION, &
       MPI_SUM, is%par%comm, ierr2)
 
     tmp2 = 0.0_ESMF_KIND_R8
     do gj2 = lbound(lat_mpas,2), ubound(lat_mpas,2)
       do gi2 = lbound(lat_mpas,1), ubound(lat_mpas,1)
-        if (gi2 >= 1 .and. gi2 <= ATM_NX .and. gj2 >= 1 .and. gj2 <= ATM_NY) &
+        if (gi2 >= 1 .and. gi2 <= cfg_exchange_nx .and. gj2 >= 1 .and. gj2 <= cfg_exchange_ny) &
           tmp2(gi2,gj2) = lat_mpas(gi2,gj2)
       end do
     end do
-    call MPI_Allreduce(tmp2, lat_g2, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+    call MPI_Allreduce(tmp2, lat_g2, cfg_exchange_nx*cfg_exchange_ny, MPI_DOUBLE_PRECISION, &
       MPI_SUM, is%par%comm, ierr2)
 
     tmp2 = 0.0_ESMF_KIND_R8
     do gj2 = lbound(taux_mpas,2), ubound(taux_mpas,2)
       do gi2 = lbound(taux_mpas,1), ubound(taux_mpas,1)
-        if (gi2 >= 1 .and. gi2 <= ATM_NX .and. gj2 >= 1 .and. gj2 <= ATM_NY) &
+        if (gi2 >= 1 .and. gi2 <= cfg_exchange_nx .and. gj2 >= 1 .and. gj2 <= cfg_exchange_ny) &
           tmp2(gi2,gj2) = taux_mpas(gi2,gj2)
       end do
     end do
-    call MPI_Allreduce(tmp2, taux_g2, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+    call MPI_Allreduce(tmp2, taux_g2, cfg_exchange_nx*cfg_exchange_ny, MPI_DOUBLE_PRECISION, &
       MPI_SUM, is%par%comm, ierr2)
 
     tmp2 = 0.0_ESMF_KIND_R8
     do gj2 = lbound(tauy_mpas,2), ubound(tauy_mpas,2)
       do gi2 = lbound(tauy_mpas,1), ubound(tauy_mpas,1)
-        if (gi2 >= 1 .and. gi2 <= ATM_NX .and. gj2 >= 1 .and. gj2 <= ATM_NY) &
+        if (gi2 >= 1 .and. gi2 <= cfg_exchange_nx .and. gj2 >= 1 .and. gj2 <= cfg_exchange_ny) &
           tmp2(gi2,gj2) = tauy_mpas(gi2,gj2)
       end do
     end do
-    call MPI_Allreduce(tmp2, tauy_g2, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+    call MPI_Allreduce(tmp2, tauy_g2, cfg_exchange_nx*cfg_exchange_ny, MPI_DOUBLE_PRECISION, &
       MPI_SUM, is%par%comm, ierr2)
 
     call ESMF_FieldGet(is%ocn_flx%sen,  farrayPtr=fptr_sen,  rc=rc)
@@ -465,7 +474,7 @@ contains
         associated(fptr_taux) .and. associated(fptr_tauy)) then
       do jj = lbound(fptr_sen,2), ubound(fptr_sen,2)
         do ii = lbound(fptr_sen,1), ubound(fptr_sen,1)
-          if (ii >= 1 .and. ii <= ATM_NX .and. jj >= 1 .and. jj <= ATM_NY) then
+          if (ii >= 1 .and. ii <= cfg_exchange_nx .and. jj >= 1 .and. jj <= cfg_exchange_ny) then
             ! só sobrescreve onde há dado nativo real (fora do fill=0
             ! dos PETs sem tile MONAN-A local; mesmo critério)
             if (abs(sen_g2(ii,jj)) > 1.0e-10_ESMF_KIND_R8) then

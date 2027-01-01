@@ -113,6 +113,11 @@
 ! &nuopc_atm
 !   config_dir  diretório do namelist.atmosphere e dos streams do MONAN-A
 !   write_diag  campos do cap no log do ESMF (depuração; aumenta o log)
+!   exchange_res_deg  (opcional) resolução da grade regular de troca [grau],
+!                a mesma no cap da atmosfera, no mediador e na vegetação
+!                sintética: 1.0 (padrão, 360 x 180), 0.5 (720 x 360) ou outro
+!                valor de 0.25 a 1.0 em que 360/valor seja inteiro e par.
+!                Muda resultados: cada valor pede a sua linha de base.
 !-----------------------------------------------------------------------
 &nuopc_atm
   config_dir = './'

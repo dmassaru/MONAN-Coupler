@@ -11,7 +11,8 @@
 module med_cap_netcdf_mod
 
   use ESMF
-  use coupler_constants_mod, only : ATM_NX, ATM_NY, FILL_VALUE_R8
+  use coupler_constants_mod, only : FILL_VALUE_R8
+  use coupler_config_mod, only : cfg_exchange_nx, cfg_exchange_ny
   use netcdf
   use nc_writer_mod, only : nc_create, nc_global_header, nc_def_latlon, nc_def_field2d
   use mpi
@@ -84,7 +85,7 @@ contains
 
   !> @brief Escreve os campos do exportState MED→OCN em arquivo NetCDF CF-1.8.
   !!
-  !! Lê dos campos ATM internos (grade 360×180 global), faz MPI_Allreduce(MAX)
+  !! Lê dos campos ATM internos (grade de troca global), faz MPI_Allreduce(MAX)
   !! para montar o campo global completo, e PET0 cria o NetCDF.
   !!
   !! Características do arquivo:
@@ -162,9 +163,9 @@ contains
       deallocate(fieldNameList); return
     end if
 
-    ! grade MED regular e conhecida a priori: 360×180
-    nx_global = ATM_NX
-    ny_global = ATM_NY
+    ! grade MED regular: a de troca
+    nx_global = cfg_exchange_nx
+    ny_global = cfg_exchange_ny
 
     ! PET0: criar arquivo NetCDF, definir variáveis e gravar os eixos
     if (is%par%local_pet == 0) then
@@ -191,7 +192,7 @@ contains
     rc = ESMF_SUCCESS
 
     do n = 1, fieldCount
-      ! ler dos campos ATM internos (grade 360×180 global)
+      ! ler dos campos ATM internos (grade de troca global)
       call internal_field_ptr(is, fieldNameList(n), fptr2d, rc)
       if (rc /= ESMF_SUCCESS .or. .not. associated(fptr2d)) then
         rc = ESMF_SUCCESS; cycle
@@ -435,7 +436,7 @@ contains
     end if
   end subroutine gather_ocean_mask
 
-  !> @brief Ponteiro para o campo interno (grade ATM 360×180) de um nome do estado,
+  !> @brief Ponteiro para o campo interno (grade ATM de troca) de um nome do estado,
   !! procurado no registro de campos internos (is%fields).
   !!
   !! Um campo do exportState fora do registro viraria variável vazia no
@@ -466,7 +467,7 @@ contains
     end if
   end subroutine internal_field_ptr
 
-  !> @brief Reúne em todos os PETs um campo da grade ATM 360×180.
+  !> @brief Reúne em todos os PETs um campo da grade ATM de troca.
   !!
   !! Cada PET copia a sua fatia para um buffer global preenchido com
   !! FILL_VALUE_R8 (a grade ATM é a própria grade de saída: mapeamento 1:1),
@@ -490,7 +491,7 @@ contains
 
     grid_local = FILL_VALUE_R8
 
-    ! Scatter direto: grade ATM 360×180 = grade de saída → mapeamento 1:1
+    ! Scatter direto: grade ATM = grade de saída → mapeamento 1:1
     i1a = max(1, lbound(fptr2d,1));  i2a = min(nx_global, ubound(fptr2d,1))
     j1a = max(1, lbound(fptr2d,2));  j2a = min(ny_global, ubound(fptr2d,2))
     if (i2a >= i1a .and. j2a >= j1a) &

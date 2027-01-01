@@ -12,14 +12,14 @@
 !!
 !! Pontos. Origem e destino de uma troca são escritos 'COMPONENTE@malha':
 !!   ATM@mpas      células do MONAN-A (malha Voronoi, não é objeto ESMF)
-!!   ATM@atm_cap   grade regular de 1 grau do cap atmosférico
+!!   ATM@atm_cap   grade regular de troca (1 grau por padrão) do cap atmosférico
 !!   ATM@datm      grade do DATM (JRA55)
 !!   OCN@ocn_mom6  grade tripolar do MOM6
 !!   OCN@docn      grade do DOCN
 !!   ICE@ice_sis2  grade tripolar do SIS2
-!!   VEG@veg_synth grade regular de 1 grau da vegetação sintética, a mesma do
+!!   VEG@veg_synth grade regular de troca da vegetação sintética, a mesma do
 !!                 cap atmosférico
-!!   MED@atm_med   grade regular de 1 grau do mediador, malha da física bulk
+!!   MED@atm_med   grade regular de troca do mediador, malha da física bulk
 !!   MED@ocn_med   grade tripolar do mediador
 !!
 !! Meios (coluna via):
@@ -175,13 +175,13 @@ module cpl_map_mod
 
   type(cpl_grid_ref_t), parameter :: GRIDS(*) = [                                          &
     cpl_grid_ref_t('mpas',     'ATM', 'voronoi',  'celulas do MONAN-A (x1.40962)'),        &
-    cpl_grid_ref_t('atm_cap',  'ATM', 'latlon',   'grade do cap atmosferico, 1 grau'),     &
+    cpl_grid_ref_t('atm_cap',  'ATM', 'latlon',   'grade de troca, no cap atmosferico'),     &
     cpl_grid_ref_t('datm',     'ATM', 'latlon',   'grade do DATM (JRA55, 640 x 320)'),     &
     cpl_grid_ref_t('ocn_mom6', 'OCN', 'tripolar', 'grade do MOM6'),                        &
     cpl_grid_ref_t('docn',     'OCN', 'latlon',   'grade do DOCN, conforme o arquivo'),    &
     cpl_grid_ref_t('ice_sis2', 'ICE', 'tripolar', 'grade do SIS2'),                        &
     cpl_grid_ref_t('veg_synth', 'VEG', 'latlon',  'grade da vegetacao sintetica, a de atm_cap'),   &
-    cpl_grid_ref_t('atm_med',  'MED', 'latlon',   'malha de fluxo do mediador, 1 grau'),   &
+    cpl_grid_ref_t('atm_med',  'MED', 'latlon',   'grade de troca, no mediador (fluxo)'),   &
     cpl_grid_ref_t('ocn_med',  'MED', 'tripolar', 'oceano no mediador') ]
 
   !> Uma passagem de um campo de uma malha a outra.

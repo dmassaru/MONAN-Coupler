@@ -57,7 +57,6 @@ program test_fill
   use ESMF
   use NUOPC,                 only : NUOPC_Advertise, NUOPC_FieldDictionarySetAutoAdd, &
                                     NUOPC_GetTimestamp
-  use coupler_constants_mod, only : ATM_NX, ATM_NY
   use coupler_config_mod,    only : config_read
   use mom6_supergrid_mod,    only : mom6_supergrid_dims
   use med_cap_types_mod,     only : MED_InternalState, MED_KEYS
@@ -89,6 +88,8 @@ program test_fill
 #endif
   use med_diag_mod,          only : report_fills
   implicit none
+
+  integer, parameter :: ATM_NX = 360, ATM_NY = 180   ! grade de troca padrão
 
   type(MED_InternalState), pointer :: is
   type(ESMF_VM)    :: vm

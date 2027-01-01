@@ -325,7 +325,9 @@ espera contradiz 'ocn_model="mom6" contradiz a chave antiga use_docn=.true.; use
   "mode=use_docn=.true., ocn_model='mom6'"
 espera contradiz_gelo 'ice_model="sis2" contradiz a chave antiga use_sis2_dynamic=.false.; use so ice_model.' \
   "mode=ice_model='sis2'" 'petlayout=use_sis2_dynamic=.false.'
-NESPERA=5
+espera resolucao_invalida 'exchange_res_deg invalido; use de 0.25 a 1.0 grau' \
+  "atm=exchange_res_deg=0.7"
+NESPERA=6
 
 # O nuopc.input da raiz, na versão de hoje: lido sem erro, sem chave
 # obsoleta e com todos os grupos obrigatórios (outros avisos, como o de

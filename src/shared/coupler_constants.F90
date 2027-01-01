@@ -1,5 +1,5 @@
 !> @file coupler_constants.F90
-!! @brief Constantes físicas e da grade atmosférica do acoplador, num só lugar.
+!! @brief Constantes físicas do acoplador, num só lugar.
 !!
 !! Cada valor tem o mesmo literal e o mesmo tipo dos pontos onde é usado,
 !! para que nenhum resultado mude. Constantes com o mesmo nome e valor
@@ -10,11 +10,6 @@ module coupler_constants_mod
 
   implicit none
   private
-
-  ! Grade atmosférica regular do mediador (1 grau), usada também nas saídas
-  ! diagnósticas do cap atmosférico.
-  integer, parameter, public :: ATM_NX = 360   !< pontos em longitude
-  integer, parameter, public :: ATM_NY = 180   !< pontos em latitude
 
   ! Constantes físicas
   real(ESMF_KIND_R8), parameter, public :: GRAV      = 9.81_ESMF_KIND_R8    !< gravidade [m/s²]

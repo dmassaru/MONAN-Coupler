@@ -134,6 +134,11 @@ passa "MOM_IC.nc é cópia, não link" test -f "${D}/C1/MOM_IC.nc" -a ! -L "${D}
 recusa "recusa 512 + 32 + 4 = 548 PETs" "548 PETs não dividem" prep --dest "${T}/r1" --pets 512 --ocn 32
 passa "nada foi criado na recusa" test ! -e "${T}/r1"
 passa "aceita 128 + 32 + 4 = 164 PETs" prep --dest "${T}/a2" --pets 128 --ocn 32 --reps 1
+passa "grade de troca de 0,5 grau" prep --dest "${T}/t05" --pets 128 --reps 1 --troca 0.5
+passa "só exchange_res_deg entra no nuopc.input, dentro de &nuopc_atm" bash -c "
+  sed -n '/^&nuopc_atm\$/,/^\//p' '${T}/t05/p0128/rep1/C1/nuopc.input' | grep -qx '  exchange_res_deg = 0.5' &&
+  [[ \$(diff '${A}/p0128/rep1/C1/nuopc.input' '${T}/t05/p0128/rep1/C1/nuopc.input' | grep -c '^[<>]') == 1 ]]"
+recusa "recusa grade de troca inválida" "360/valor inteiro e par" prep --dest "${T}/r6" --troca 0.7
 recusa "recusa destino que já existe" "já existe" prep --dest "${A}"
 passa "aceita MOM_layout que o input.nml não cita" grep -q 'MOM: lê MOM_input, MOM_override; divisão automática' "${T}/saida.prep"
 cp -a "${B}" "${T}/b2"; sed -i "s/'MOM_input',/'MOM_input', 'MOM_layout',/" "${T}/b2/input.nml"

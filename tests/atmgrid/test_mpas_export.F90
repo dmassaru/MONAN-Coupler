@@ -16,11 +16,10 @@
 !! que o preenchimento tem de fechar.
 program test_mpas_export
   use ESMF
-  use coupler_constants_mod, only : ATM_NX, ATM_NY
   use mpas_atm_types_mod,    only : mpas_atm_public_type, MPAS_RKIND
   use mpas_adapter_mod,      only : mpas_export, mpas_create_grid
   use mpas_cap_netcdf_mod,   only : mpas_diag_export_t
-  use coupler_config_mod,    only : config_read
+  use coupler_config_mod,    only : config_read, cfg_exchange_nx, cfg_exchange_ny
   implicit none
 
   integer, parameter :: NFIELDS = 3
@@ -93,7 +92,7 @@ program test_mpas_export
     if (rc /= ESMF_SUCCESS) call ESMF_Finalize(endflag=ESMF_END_ABORT)
     do k = 1, NFIELDS
       if (localPet == 0) then
-        allocate(glob(ATM_NX, ATM_NY))
+        allocate(glob(cfg_exchange_nx, cfg_exchange_ny))
       else
         allocate(glob(1,1))
       end if

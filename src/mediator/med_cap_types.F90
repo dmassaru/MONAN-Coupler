@@ -190,7 +190,7 @@ module med_cap_types_mod
 
   ! Estado interno do mediador, agrupado por assunto
   !
-  ! Todos os campos ESMF abaixo estão na grade ATM regular 360×180 do
+  ! Todos os campos ESMF abaixo estão na grade ATM regular (a de troca) do
   ! mediador (is%atm_grid).
 
   !> Fluxos e estados que o mediador envia ao oceano (MOM6): os fluxos do bulk
@@ -335,7 +335,7 @@ module med_cap_types_mod
 
   type :: MED_InternalState
 
-    type(ESMF_Grid) :: atm_grid   !< Grade ATM regular 360×180 para cálculo do bulk
+    type(ESMF_Grid) :: atm_grid   !< Grade ATM regular (a de troca) para cálculo do bulk
     type(ESMF_Grid) :: ocn_grid   !< Grade OCN para campos exportados ao oceano
 
     type(med_ocn_flux_fields_t) :: ocn_flx   !< enviados ao oceano

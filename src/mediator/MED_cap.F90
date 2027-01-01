@@ -22,14 +22,14 @@
 
 module MED_cap_MONAN_mod
   use ESMF
-  use coupler_constants_mod, only : ATM_NX, ATM_NY
   use coupler_utils_mod, only: ChkErr
   use cap_common_mod, only: cap_initialize_p0, cap_advertise, ADVERTISE_SHARED, &
                             ADVERTISE_PROVIDES_GRID
   use mom6_supergrid_mod, only : mom6_supergrid_dims
   use coupler_log_mod, only: COMP_MED, log_info, log_debug, log_debug_enabled
   use coupler_trace_mod, only: trace_enter, trace_exit
-  use coupler_config_mod, only: cfg_docn_nx, cfg_docn_ny,         &
+  use coupler_config_mod, only: cfg_exchange_nx, cfg_exchange_ny, &
+                                  cfg_docn_nx, cfg_docn_ny,         &
                                   cfg_ocn_model, cfg_mom6_mesh_ocn, &
                                   cfg_atm_model, cfg_atm_boundary,  &
                                   cfg_coupling_mode,                &
@@ -264,11 +264,12 @@ contains
       line=__LINE__, file=__FILE__)) return
 
     ! Dimensões das grades internas do mediador:
-    !   ATM: ATM_NX x ATM_NY (360x180, 1°), a mesma grade de saída do cap MPAS.
+    !   ATM: a grade de troca, cfg_exchange_nx x cfg_exchange_ny (360x180 com
+    !        o padrão de 1°), a mesma do cap MPAS.
     !   OCN: com DOCN, cfg_docn_nx x cfg_docn_ny de nuopc.input (&nuopc_docn);
     !        com MOM6, a grade T lida de ocean_hgrid.nc (ver abaixo).
-    nx_atm = ATM_NX
-    ny_atm = ATM_NY
+    nx_atm = cfg_exchange_nx
+    ny_atm = cfg_exchange_ny
     ! cfg_docn_nx/ny (1440x720) são a grade do
     ! DOCN/OISST (0.25 grau, regular). Quando o OCN real é o MOM6+SIS2
     ! dinâmico (ocn_model=mom6, modo de produção), a grade T real do
@@ -297,7 +298,7 @@ contains
       call log_info(COMP_MED, trim(msg_tmp))
     end if
 
-    ! Criar grade ATM regular (ATM_NX x ATM_NY)
+    ! Criar grade ATM regular (cfg_exchange_nx x cfg_exchange_ny)
     ! Malha atm_med, construída por cpl_latlon_grid (cpl_grids), com a
     ! decomposição de cpl_regdecomp: um DE por PET, como a grade do cap MPAS.
     call create_atm_grid(petCount, nx_atm, ny_atm, atm_grid, rc)
@@ -434,7 +435,7 @@ contains
     real(ESMF_KIND_R8), pointer     :: shum_local(:,:) => null()
     real(ESMF_KIND_R8), pointer     :: snow_local(:,:) => null()
     integer :: i1, i2, j1, j2
-    ! Forçantes reunidos na grade ATM global (1:ATM_NX, 1:ATM_NY)
+    ! Forçantes reunidos na grade ATM global (1:cfg_exchange_nx, 1:cfg_exchange_ny)
     real(ESMF_KIND_R8), allocatable :: uas_g(:,:), vas_g(:,:), tas_g(:,:)
     real(ESMF_KIND_R8), allocatable :: psl_g(:,:), swdn_g(:,:), lwdn_g(:,:)
     real(ESMF_KIND_R8), allocatable :: rain_g(:,:), shum_g(:,:), snow_g(:,:)
@@ -501,7 +502,7 @@ contains
                             rain_g, shum_g, snow_g, is%run%first_forcing_summary, rc)
     call trace_exit('MED:gather_atm_forcing')
 
-    ! Os arrays globais cobrem 1..ATM_NX, 1..ATM_NY; os campos internos
+    ! Os arrays globais cobrem 1..cfg_exchange_nx, 1..cfg_exchange_ny; os campos internos
     ! (is%ocn_flx%*, is%ice%* etc.) tem os limites LOCAIS da DE do PET. O
     ! bulk percorre os limites locais, acessando os arrays globais nas mesmas coordenadas.
     call local_atm_bounds(is, i1, i2, j1, j2, rc)

@@ -161,6 +161,7 @@ Trabalho à parte da refatoração, no fork `dmassaru/MONAN-Coupler` (ramo `deve
 | C0 e C1, custo base | medidos, três rodadas de cada, com 164 e com 152 PETs |
 | C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos, com 164 e com 152 PETs; seis rodadas repetidas em 01/01/2027 com a exportação otimizada do cap: 6 campos custam 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s |
 | janela operacional | 2 horas e 30 nós, com o MONAN a 60 km: estimativa de 27 a 39 dias simulados com 656 PETs; atmosfera e cap medidos, oceano estimado (README do benchmark, seção 10.4); faltam a grade do MOM6 e do SIS2 e o prazo de previsão |
+| grade de troca configurável | `exchange_res_deg` (`&nuopc_atm`), 1° por padrão; falta validar na Jaci, com 1° (bit a bit) e com 0,5° a 60 km |
 | onde pôr a vegetação | direção preliminar: o custo da troca não exclui mais o acoplador, mesmo a cada passo da atmosfera; falta à vegetação um intervalo de troca próprio, menor que o do oceano. A vegetação no núcleo não foi medida (README do benchmark, seção 11) |
 | modelo real de vegetação | ainda não definido |
 

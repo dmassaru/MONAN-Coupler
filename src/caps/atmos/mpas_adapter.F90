@@ -35,16 +35,17 @@
 module mpas_adapter_mod
 
   use ESMF
-  use coupler_constants_mod, only : ATM_NX, ATM_NY, RAD2DEG, FILL_VALUE_R8
+  use coupler_constants_mod, only : RAD2DEG, FILL_VALUE_R8
   use mpas_atm_types_mod, only : mpas_atm_public_type,   &
                                   atm_ocean_boundary_type, &
                                   MPAS_RKIND
-  use coupler_utils_mod, only : ChkErr
+  use coupler_utils_mod, only : ChkErr, int_to_str
   use coupler_log_mod, only : COMP_ATM, log_info, log_warning, log_debug
   use cpl_grids_mod, only : cpl_latlon_grid, ORIGIN_WEST180, index_trunc, lon_m180to180_floor
   ! cfg_zorl_default e cfg_sst_default: valores de reserva de mpas_import
   ! para rugosidade e SST inválidas (ver fill_invalid_sst).
-  use coupler_config_mod, only : cfg_zorl_default,          &
+  use coupler_config_mod, only : cfg_exchange_nx, cfg_exchange_ny, &
+                                   cfg_zorl_default,          &
                                    cfg_sst_default,           &
                                    cfg_write_import_diag,     &
                                    cfg_import_diag_dir,       &
@@ -422,7 +423,8 @@ contains
     end if
   end subroutine export_mpas_member
 
-  !> @brief Cria a ESMF_Grid regular 360x180 (1 grau) do cap MPAS.
+  !> @brief Cria a ESMF_Grid regular do cap MPAS (exchange_res_deg de &nuopc_atm:
+  !! 360x180 com o padrão de 1 grau).
   !!
   !! O cap usa ESMF_Grid, e não ESMF_Mesh: com ESMF_MOAB habilitado (build
   !! do ESMF 8.9.1), as operações paralelas sobre ESMF_Mesh
@@ -432,9 +434,9 @@ contains
   !! conectores ficam Grid->Grid.
   !!
   !! A grade é a malha atm_cap do mapa de acoplamento, construída por
-  !! cpl_latlon_grid (cpl_grids): 64800 células, periódica em longitude,
-  !! centros de -179.5 a +179.5 graus em longitude e de -89.5 a +89.5 em
-  !! latitude, um DE por PET, com a mesma decomposição da malha de fluxo do
+  !! cpl_latlon_grid (cpl_grids): periódica em longitude (com 1 grau, centros
+  !! de -179.5 a +179.5 graus em longitude e de -89.5 a +89.5 em latitude),
+  !! um DE por PET, com a mesma decomposição da malha de fluxo do
   !! mediador.
   subroutine mpas_create_grid(grid, rc)
     type(ESMF_Grid), intent(out) :: grid
@@ -451,11 +453,12 @@ contains
     call ESMF_VMGet(vm, petCount=petCount, rc=rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
 
-    call cpl_latlon_grid('atm_cap', ATM_NX, ATM_NY, ORIGIN_WEST180, .false., petCount, &
+    call cpl_latlon_grid('atm_cap', cfg_exchange_nx, cfg_exchange_ny, ORIGIN_WEST180, .false., petCount, &
                           grid, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
 
-    call log_info(COMP_ATM, subname//': ESMF_Grid 360x180 criada')
+    call log_info(COMP_ATM, subname//': ESMF_Grid '//int_to_str(cfg_exchange_nx)//'x'// &
+                  int_to_str(cfg_exchange_ny)//' criada')
 
   end subroutine mpas_create_grid
 
@@ -532,7 +535,7 @@ contains
   !> @brief Copia campo do ESMF_State para array Fortran 1D (células MPAS).
   !!
   !! Campo rank-1: copia posicional das primeiras células, sem alterar o
-  !! resto de data(). Campo rank-2 (ESMF_Grid 360x180): o campo completo é
+  !! resto de data(). Campo rank-2 (ESMF_Grid do cap): o campo completo é
   !! reunido no PET 0 (ESMF_FieldGather) e difundido a todos os PETs
   !! (ESMF_VMBroadcast), porque a malha MPAS e a grade do cap tem
   !! decomposições independentes; com lon_rad/lat_rad presentes, cada célula
@@ -552,8 +555,6 @@ contains
     integer :: n_esmf, fld_rank
     character(len=*), parameter  :: subname = 'state_get_field_1d'
     logical :: found
-        real(ESMF_KIND_R8), parameter :: DLON = 1.0_ESMF_KIND_R8
-        real(ESMF_KIND_R8), parameter :: DLAT = 1.0_ESMF_KIND_R8
         real(ESMF_KIND_R8), parameter :: FILL_THR = 1.0e19_ESMF_KIND_R8
         real(ESMF_KIND_R8), allocatable :: buf2d(:,:)
         real(ESMF_KIND_R8), allocatable :: buf1d(:)
@@ -562,6 +563,10 @@ contains
         integer :: icell
         integer :: ig
         integer :: jg
+        integer :: nx
+        integer :: ny
+        real(ESMF_KIND_R8) :: dlon
+        real(ESMF_KIND_R8) :: dlat
         real(ESMF_KIND_R8) :: lon_d
         real(ESMF_KIND_R8) :: lat_d
         real(ESMF_KIND_R8) :: val
@@ -592,7 +597,7 @@ contains
       ! data(n_esmf+1:n) mantido inalterado: preserva valor inicial
       nullify(fptr1d)
     else
-      ! Campo rank-2: ESMF_Grid regular 360×180 (INDEX_GLOBAL)
+      ! Campo rank-2: ESMF_Grid regular do cap (INDEX_GLOBAL)
       !
       ! Por que reunir o campo inteiro
       ! Ler fptr2d(ig,jg) só quando o ponto de grade global (ig,jg) pertence ao
@@ -606,7 +611,7 @@ contains
       ! difundi-lo a todos os PETs (ESMF_VMBroadcast). Com a cópia global
       ! disponível localmente, cada PET mapeia QUALQUER célula MPAS para o
       ! ponto de grade correto. Custo: 1 gather + 1 broadcast de NLON·NLAT
-      ! reais R8 (~0,5 MB) por campo/passo; desprezível frente ao MPAS.
+      ! reais R8 (~0,5 MB com 1 grau) por campo/passo; desprezível frente ao MPAS.
       !
       ! Segurança coletiva: FieldGather/VMBroadcast são coletivas; todos os
       ! PETs devem alcançá-las. mpas_create_grid usa regDecomp que cobre
@@ -618,8 +623,13 @@ contains
         call ESMF_VMGet(vm_l, localPet=localPet_l, rc=rc)
         if (rc /= ESMF_SUCCESS) then; rc = ESMF_SUCCESS; return; end if
 
+        nx   = cfg_exchange_nx
+        ny   = cfg_exchange_ny
+        dlon = 360.0_ESMF_KIND_R8 / nx
+        dlat = 180.0_ESMF_KIND_R8 / ny
+
         ! 1) Reunir o campo distribuído (ordem de índice global) no PET 0.
-        allocate(buf2d(ATM_NX, ATM_NY))
+        allocate(buf2d(nx, ny))
         buf2d = FILL_VALUE_R8
         call ESMF_FieldGather(field, farray=buf2d, rootPet=0, rc=rc)
         if (rc /= ESMF_SUCCESS) then
@@ -627,13 +637,13 @@ contains
         end if
 
         ! 2) Difundir a cópia global a todos os PETs (buffer contíguo 1-D).
-        allocate(buf1d(ATM_NX*ATM_NY))
-        if (localPet_l == 0) buf1d = reshape(buf2d, [ATM_NX*ATM_NY])
-        call ESMF_VMBroadcast(vm_l, buf1d, ATM_NX*ATM_NY, 0, rc=rc)
+        allocate(buf1d(nx*ny))
+        if (localPet_l == 0) buf1d = reshape(buf2d, [nx*ny])
+        call ESMF_VMBroadcast(vm_l, buf1d, nx*ny, 0, rc=rc)
         if (rc /= ESMF_SUCCESS) then
           deallocate(buf2d, buf1d); rc = ESMF_SUCCESS; return
         end if
-        buf2d = reshape(buf1d, [ATM_NX, ATM_NY])
+        buf2d = reshape(buf1d, [nx, ny])
 
         ! 3) Mapeamento geográfico nearest-neighbor para TODAS as células MPAS.
         if (have_cell_coords(n, lon_rad, lat_rad)) then
@@ -642,15 +652,15 @@ contains
             lat_d = real(lat_rad(icell), ESMF_KIND_R8) * RAD2DEG
             ! Convenção de longitude da grade
             ! A grade do cap é criada em mpas_create_grid com longitudes de CENTRO
-            ! coordX(ig) = -180 + (ig - 0.5)*DLON, ou seja ig=1 ↔ -179,5° e
+            ! coordX(ig) = -180 + (ig - 0.5)*dlon, ou seja, com 1 grau, ig=1 ↔ -179,5° e
             ! ig=360 ↔ +179,5°: convenção [-180, +180).
-            ! Normalizar lon_d para [0, 360) e fazer ig = int(lon_d/DLON)+1
+            ! Normalizar lon_d para [0, 360) e fazer ig = int(lon_d/dlon)+1
             ! deslocaria TODA a atribuição em 180° (dado do Atlântico no índice do
             ! Pacífico). Por isso lon é normalizada para [-180, +180) e indexada na
             ! mesma origem da grade.
             lon_d = lon_m180to180_floor(lon_d)        ! → [-180, +180)
-            ig = index_trunc(lon_d + 180.0_ESMF_KIND_R8, DLON, ATM_NX)
-            jg = index_trunc(lat_d +    90.0_ESMF_KIND_R8, DLAT, ATM_NY)
+            ig = index_trunc(lon_d + 180.0_ESMF_KIND_R8, dlon, nx)
+            jg = index_trunc(lat_d +    90.0_ESMF_KIND_R8, dlat, ny)
             val = buf2d(ig, jg)
             ! Só sobrescreve com valor VÁLIDO (oceano). Pontos de fill (terra,
             ! ou sem cobertura do regrid MED) preservam o default já em data();
@@ -662,7 +672,7 @@ contains
         else
           ! Fallback sem coordenadas: ordem global linear (válido só sem halos).
           ! Não zera o restante: preserva o default (evita clamp irreal).
-          n_esmf = min(ATM_NX*ATM_NY, n)
+          n_esmf = min(nx*ny, n)
           data(1:n_esmf) = real(buf1d(1:n_esmf), MPAS_RKIND)
         end if
 
@@ -723,7 +733,7 @@ contains
 
   !> @brief Copia array Fortran 1D (células MPAS) para campo do ESMF_State.
   !!
-  !! Campo rank-1: copia posicional. Campo rank-2 (ESMF_Grid 360x180): com
+  !! Campo rank-1: copia posicional. Campo rank-2 (ESMF_Grid do cap): com
   !! lon_rad/lat_rad presentes, cada célula MPAS é escrita no ponto da grade
   !! que contém sua posição geográfica, pela média entre PETs de
   !! map_cells_to_regular_grid; sem as coordenadas, copia na ordem
@@ -770,13 +780,14 @@ contains
 
       ! Mapeamento geográfico por MÉDIA (map_cells_to_regular_grid): várias
       ! células Voronoi, de PETs diferentes, podem cair no mesmo ponto (ig,jg)
-      ! da grade 1°x1°, sobretudo perto dos polos. Uma soma simples dobraria o
+      ! da grade, sobretudo perto dos polos. Uma soma simples dobraria o
       ! valor (a pressão chegaria a 2017 hPa). Por isso somam-se valores e contagens
       ! de todos os PETs, e o ponto recebe a média (zero onde não há célula):
       !   buf_global(ig,jg) = sum_global(ig,jg) / count_global(ig,jg)
       if (have_cell_coords(n, lon_rad, lat_rad)) then
 
-          call map_cells_to_regular_grid(n, lon_rad, lat_rad, data, fldname, fptr2d, rc)
+          call map_cells_to_regular_grid(n, lon_rad, lat_rad, data, cfg_exchange_nx, &
+                                         cfg_exchange_ny, fldname, fptr2d, rc)
           if (ChkErr(rc, __LINE__, __FILE__)) return
       else
         ! Sem coordenadas: mapeamento column-major (sem garantia geográfica)

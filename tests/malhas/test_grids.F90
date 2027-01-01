@@ -22,7 +22,6 @@
 !! tests/supergrid/gera-supergrid.py.
 program test_grids
   use ESMF
-  use coupler_constants_mod, only : ATM_NX, ATM_NY
   use med_init_mod,          only : create_atm_grid
 #ifdef COM_ADAPTADOR
   use mpas_adapter_mod,      only : mpas_create_grid
@@ -34,6 +33,7 @@ program test_grids
   use mom6_supergrid_mod,    only : mom6_supergrid_dims
   implicit none
 
+  integer, parameter :: ATM_NX = 360, ATM_NY = 180   ! grade de troca padrão
   type(ESMF_VM)   :: vm
   type(ESMF_Grid) :: med_grid, cap_grid, ocn_grid, docn_grid
   integer :: rc, localPet, petCount, un, nx, ny
