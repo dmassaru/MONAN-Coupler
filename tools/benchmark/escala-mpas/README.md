@@ -4,7 +4,7 @@ INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 
 ## 1. Para que serve
 
-Mede quanto tempo o MONAN-A sozinho leva para simular um dia na malha de 60 km (`x1.163842`, 163 842 células), com 128, 256, 512 e 1024 PETs. O resultado confirma ou corrige a parcela da atmosfera na estimativa da janela de 2 horas (`../custo-base/README.md`, seção 10.4), que supõe escalabilidade ideal: 572 s por dia simulado com 128 PETs, divididos pelo número de vezes que se multiplicam os PETs.
+Mede quanto tempo o MONAN-A sozinho leva para simular um dia na malha de 60 km (`x1.163842`, 163 842 células), com 128, 256, 512 e 1024 PETs. O resultado confirma ou corrige a parcela da atmosfera na estimativa da janela de 2 horas (`../custo-base/README.md`, seção 10.4), que supunha, até 01/01/2027, escalabilidade ideal: 572 s por dia simulado com 128 PETs, divididos pelo número de vezes que se multiplicam os PETs.
 
 O oceano, o gelo e o acoplador ficam fora. **Nada foi medido a 60 km até 31/12/2026.** Os scripts foram testados só com arquivos fictícios (`tests/scripts/confere-escala-mpas.bash`), não na Jaci.
 
