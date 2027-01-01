@@ -150,12 +150,16 @@ As rodadas novas estão em `$REF/acoplado-60km-export`. Extraia os dois destinos
 
 A 60 km, cada caixa de 1° faz a média de cerca de 2,5 células. Com `exchange_res_deg = 0.5` (`&nuopc_atm`), a grade de troca passa a 720 × 360.
 
-Na Jaci (01/01/2027), a validação de 1° deu PASS, com 73 arquivos iguais, a 120 km (job 938082, contra a `BENCH164-REF`) e a 60 km (job 938084, contra a `ACOP60-P0512`). Piloto em 0,5° com 512 + 36 + 4 PETs, **uma rodada** (job 938087), contra a média de três em 1°; segundos por dia simulado:
+Na Jaci (01/01/2027), a validação de 1° deu PASS, com 73 arquivos iguais, a 120 km (job 938082, contra a `BENCH164-REF`) e a 60 km (job 938084, contra a `ACOP60-P0512`). Resultados de 0,5° com 36 PETs no oceano e 4 no gelo, **média de três rodadas** (1024 no modo `hybrid`); segundos por dia simulado:
 
-| Grade | Cap | Importação | Exportação | Mediador | Transferência | Inicialização | Total |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1° | 4,3 | 2,0 | 0,4 | 3,0 | 0,22 | 33,4 | 162,0 |
-| 0,5° | 8,4 | 3,3 | 3,1 | 8,4 | 0,42 | 36,2 | 174,0 |
+| PETs da atmosfera | Grade | Cap | Importação | Exportação | Mediador | Transferência | Inicialização | Total | C1 − C0 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 1° | 4,3 | 2,0 | 0,4 | 3,0 | 0,22 | 33,4 | 162,0 | 34,8 |
+| 512 | 0,5° | 8,1 | 3,1 | 3,1 | 8,3 | 0,37 | 36,2 | 173,9 | 46,6 |
+| 1024 | 1° | 5,0 | 2,6 | 0,4 | 3,2 | 1,13 | 33,7 | 111,6 | 43,3 |
+| 1024 | 0,5° | 8,8 | 3,6 | 3,2 | 8,7 | 1,09 | 38,0 | 121,4 | 53,2 |
+
+A janela de 2 horas não muda (39 dias com 512 PETs e 74 com 1024; 27 e 51 com margem de 30 %), porque quem limita a conta é o oceano na resolução final, que é estimado. A conta supõe 11 s por dia para o mediador; em 0,5°, ele já leva 8,3 a 8,7 s com o oceano atual, e um oceano maior pode passar dos 11 s.
 
 Preenchimento das caixas sem célula, medido fora da Jaci com uma malha icosaédrica de 163 842 pontos e um campo analítico (RMS do erro nas caixas vazias, na unidade do campo, cuja amplitude é de cerca de 25):
 
@@ -177,6 +181,29 @@ python3 $E/compara_troca.py $REF/acoplado-60km-export/p0512/rep1/C1 $REF/acoplad
 
 Três cuidados na leitura dos resultados:
 
-- **Fluxos para o oceano.** A rota `atm2ocn` leva a cada célula do oceano o valor de um só ponto da grade de troca (vizinho mais próximo). Com o oceano atual, de 180 × 155 pontos, uma célula cobre em média cerca de 2 caixas de 1° e 9 de 0,5°: a grade mais fina aumenta a parte descartada. `regrid_methods(1) = 'conserve,nearest_stod'` para essa rota, em `&nuopc_regrid`, testa a média conservativa sem recompilar. O `mom6_import` é gravado antes dessa rota e não mostra a perda; o `mede_rota_oceano.py` a calcula a partir dele e do `ocean_hgrid.nc`. A rota também leva So_t, Sx_tsfc, a máscara e a rugosidade à atmosfera: trocar o método muda os dois sentidos.
+- **Fluxos para o oceano.** A rota `atm2ocn` leva a cada célula do oceano o valor de um só ponto da grade de troca (vizinho mais próximo). O `mom6_import` é gravado antes dessa rota e não mostra a perda. Ver a média conservativa, abaixo.
 - **Preenchimento por vizinhança no mediador.** As passadas das rotas (`max_iter`) contam caixas, e não graus: em 0,5°, alcançam metade da distância.
-- **Custo.** O mediador reúne os campos em todos os PETs, e o volume fica 4 vezes maior em 0,5°. O tempo do mediador, da transferência e da inicialização deve crescer; quanto, só a rodada dirá.
+- **Custo.** O mediador reúne os campos em todos os PETs, e o volume fica 4 vezes maior em 0,5°. Os tempos estão na tabela acima.
+
+#### Média conservativa na rota `atm2ocn`
+
+Diferença entre o ponto que a rota usa e a média na área de cada célula do oceano, medida na Jaci com o `mede_rota_oceano.py` (24 horários; RMS dividido pelo desvio padrão espacial):
+
+| Campo | 1° | 0,5° |
+| --- | ---: | ---: |
+| Chuva (`Faxa_rain`) | 71 % | 119 % |
+| Calor sensível (`Foxx_sen`) | 29 % | 28 % |
+| Onda longa (`Foxx_lwnet`) | 22 % | 22 % |
+| Evaporação (`Foxx_evap`) | 17 % | 18 % |
+| Tensão zonal do vento (`Foxx_taux`) | 18 % | 18 % |
+| TSM (`So_t`) | 2,4 % | 2,3 % |
+
+Refinar a grade de troca, sozinho, não melhora o que o oceano recebe. A opção `--conservativo` do `prepara_acoplado.py` passa a rota para `conserve,nearest_stod` em `&nuopc_regrid`, sem recompilar. Uma rodada em 0,5° com 512 PETs (job 938101), contra a rep1 com o vizinho mais próximo: total de 173,3 s (173,9 na média de três), energia cinética do oceano 0,10 % menor depois de 24 horas, massa, sal e temperatura médios iguais nos dígitos impressos, e TSM entregue à atmosfera com RMS de 0,31 K no primeiro horário.
+
+**Limite na costa.** O mediador zera os fluxos nas caixas de terra antes da rota, que não usa máscara. Com a média na área, esses zeros entram nas células costeiras, e o fluxo delas cai na proporção da terra: é um erro sistemático, e não de amostragem. Em 0,5°, as caixas de terra somam 0,35 % da área das células de mar, concentradas na costa. O `mede_rota_oceano.py` mede a perda. A correção exige Fortran (máscara na origem e peso só das caixas de mar).
+
+A rota também leva So_t, Sx_tsfc, a máscara, a rugosidade e os fluxos do gelo: trocar o método muda o oceano, o gelo e a atmosfera. O padrão do acoplador não muda (1°, vizinho mais próximo).
+
+```bash
+python3 $E/prepara_acoplado.py ... --pets 512 --troca 0.5 --conservativo --dest DEST
+```
