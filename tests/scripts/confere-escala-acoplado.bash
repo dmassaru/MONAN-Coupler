@@ -139,6 +139,18 @@ passa "grade de troca de 0,5 grau" prep --dest "${T}/t05" --pets 128 --reps 1 --
 passa "só exchange_res_deg entra no nuopc.input, dentro de &nuopc_atm" bash -c "
   sed -n '/^&nuopc_atm\$/,/^\//p' '${T}/t05/p0128/rep1/C1/nuopc.input' | grep -qx '  exchange_res_deg = 0.5' &&
   [[ \$(diff '${A}/p0128/rep1/C1/nuopc.input' '${T}/t05/p0128/rep1/C1/nuopc.input' | grep -c '^[<>]') == 1 ]]"
+conserv='/^&nuopc_regrid$/,/^\//p'
+poe_conserv() {   # poe_conserv DESTINO: uma só &nuopc_regrid, com a rota e o método
+  prep --dest "${T}/$1" --pets 128 --reps 1 --troca 0.5 --conservativo &&
+  [[ "$(sed -n "${conserv}" "${T}/$1/p0128/rep1/C1/nuopc.input")" == "&nuopc_regrid
+  regrid_route(1)   = 'atm2ocn'
+  regrid_methods(1) = 'conserve,nearest_stod'
+/" ]]; }
+passa "rota atm2ocn conservativa, com o grupo vazio na base" poe_conserv c05
+cp -a "${B}" "${T}/b6"; sed -i '/^&nuopc_regrid$/,/^\//d' "${T}/b6/nuopc.input"
+BASE="${T}/b6" passa "rota atm2ocn conservativa, sem o grupo na base" poe_conserv c06
+cp -a "${B}" "${T}/b7"; sed -i "s/^&nuopc_regrid$/&\n  regrid_route(1) = 'ocn2atm'/" "${T}/b7/nuopc.input"
+BASE="${T}/b7" recusa "recusa base com rotas em &nuopc_regrid" "já define rotas" prep --dest "${T}/r7" --conservativo
 recusa "recusa grade de troca inválida" "360/valor inteiro e par" prep --dest "${T}/r6" --troca 0.7
 recusa "recusa destino que já existe" "já existe" prep --dest "${A}"
 passa "aceita MOM_layout que o input.nml não cita" grep -q 'MOM: lê MOM_input, MOM_override; divisão automática' "${T}/saida.prep"
@@ -331,6 +343,35 @@ PY
   rota_ok() { python3 "${E}/mede_rota_oceano.py" "${T}/t1" "${T}/t2" --hgrid "${T}/$1" > "${T}/rota.txt" &&
     [[ $(grep -cE '^\| Foxx_sen \| 0\.323[0-9]* ' "${T}/rota.txt") == 2 ]] && tem "${T}/rota.txt" 'células de mar: 0.00 %'; }
   passa "média na área da célula igual à exata (0,3233)" rota_ok hgrid.nc
+  # Costa: terra de 0 a 180 graus (caixas de 0,5), células de 2 graus deslocadas
+  # de 0,5: 1/4 de terra na primeira célula de mar de cada costa e fluxo perdido.
+  python3 - "${T}" << 'PY'
+import sys
+import numpy as np
+from scipy.io import netcdf_file
+t = sys.argv[1]
+mar = np.where((np.arange(720) + 0.5) / 2 < 180, 0.0, 1.0)[None, :] * np.ones((360, 1))
+import os
+os.makedirs(t + "/t3/diag_import")
+with netcdf_file(t + "/t3/diag_import/mom6_import_x.nc", "w") as nc:
+    nc.createDimension("lat", 360); nc.createDimension("lon", 720)
+    nc.createVariable("lat", "f8", ("lat",))[:] = (np.arange(360) + 0.5) / 2 - 90
+    nc.createVariable("lon", "f8", ("lon",))[:] = (np.arange(720) + 0.5) / 2
+    nc.createVariable("Sx_omask", "f4", ("lat", "lon"))[:] = mar
+    for nome, v in dict(Foxx_swnet_vdr=50, Foxx_swnet_vdf=50, Foxx_swnet_idr=50, Foxx_swnet_idf=50,
+                        Foxx_lwnet=-60, Foxx_sen=-15, Foxx_evap=-4e-5).items():
+        nc.createVariable(nome, "f4", ("lat", "lon"))[:] = np.where(mar > 0.5, v, 9.99e20)
+with netcdf_file(t + "/hgrid3.nc", "w") as nc:
+    nc.createDimension("nyp", 321); nc.createDimension("nxp", 361)
+    x, y = np.meshgrid(np.linspace(0, 360, 361) - 0.5, np.linspace(-80, 80, 321))
+    for nome, v in (("x", x), ("y", y)):
+        nc.createVariable(nome, "f8", ("nyp", "nxp"))[:] = v
+PY
+  costa_ok() { python3 "${E}/mede_rota_oceano.py" "${T}/t3" --hgrid "${T}/hgrid3.nc" > "${T}/costa.txt" &&
+    tem "${T}/costa.txt" 'mediana 25.0 %, percentil 90 25.0 %, máximo 25.0 %' &&
+    tem "${T}/costa.txt" '^\| onda curta \| 200 \| -50 \| -50 \|' &&
+    tem "${T}/costa.txt" '^\| calor líquido \| 25 \| -6.25 \| -6.25 \|'; }
+  passa "perda na costa pela média na área igual à exata" costa_ok
   nccopy -k nc4 "${T}/hgrid.nc" "${T}/hgrid4.nc"
   passa "lê o ocean_hgrid.nc em NetCDF-4" rota_ok hgrid4.nc
 else

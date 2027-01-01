@@ -103,6 +103,21 @@ def nuopc_poe_troca(texto: str, res: float) -> str:
     return texto[:inicio.end()] + f"  exchange_res_deg = {res:g}\n" + texto[inicio.end():]
 
 
+def nuopc_poe_conservativo(texto: str) -> str:
+    """Rota atm2ocn pela média na área de cada célula do oceano, em &nuopc_regrid,
+    com o vizinho mais próximo de reserva. Só aceita o grupo vazio ou ausente:
+    outra troca de esquema na base não deve sumir sem aviso."""
+    grupo = ("&nuopc_regrid\n  regrid_route(1)   = 'atm2ocn'\n"
+             "  regrid_methods(1) = 'conserve,nearest_stod'\n/\n")
+    if not re.search(r"^\s*&nuopc_regrid\b", texto, re.M | re.I):
+        return texto.rstrip("\n") + "\n\n" + grupo
+    novo, n = re.subn(r"^[ \t]*&nuopc_regrid[ \t]*\n(?:[ \t]*(?:![^\n]*)?\n)*[ \t]*/[^\n]*\n?",
+                      lambda _: grupo, texto, flags=re.M | re.I)
+    if n != 1:
+        morre("--conservativo: a base já define rotas em &nuopc_regrid")
+    return novo
+
+
 def confere_nuopc(texto: str, dt: int) -> None:
     if nuopc_le(texto, "nuopc_petlayout", "coupling_mode").lower() != "concurrent":
         morre("nuopc.input: o teste exige coupling_mode = 'concurrent'")
@@ -258,6 +273,8 @@ def main() -> None:
     p.add_argument("--reps", type=int, default=3)
     p.add_argument("--dt", type=int, default=300, help="config_dt [s]")
     p.add_argument("--dx", type=int, default=60000, help="config_len_disp [m], se a base o define")
+    p.add_argument("--conservativo", action="store_true",
+                   help="rota atm2ocn pela média na área de cada célula do oceano (&nuopc_regrid)")
     p.add_argument("--troca", type=float, help="resolução da grade de troca [grau], ex.: 0.5; "
                    "sem ela, vale a da base (1 grau)")
     a = p.parse_args()
@@ -276,6 +293,9 @@ def main() -> None:
     if a.troca is not None:
         nuopc = nuopc_poe_troca(nuopc, a.troca)
         ok(f"grade de troca de {a.troca:g} grau (exchange_res_deg)")
+    if a.conservativo:
+        nuopc = nuopc_poe_conservativo(nuopc)
+        ok("rota atm2ocn conservativa (&nuopc_regrid)")
     if a.c0:
         compara_com_c0(a.c0, cfg.namelist, cfg.streams)
 

@@ -13,6 +13,13 @@ Colunas, só nas células cobertas inteiramente por caixas de mar:
   rms          RMS dessa diferença, célula a célula
   desvio_area  desvio padrão espacial da média na área (escala do RMS)
 
+Costa: o mediador zera os fluxos nas caixas de terra antes da rota, que não usa
+máscara. O vizinho mais próximo quase nunca pega uma dessas caixas; a média na
+área pega, e o fluxo da célula costeira cai na proporção da terra. A última
+tabela mede essa perda nas células de mar com alguma caixa de terra, na média
+do período. A perda vale para o método conservativo, qualquer que seja o método
+com que a rodada foi feita.
+
 Uso: module load cray-python
      python3 mede_rota_oceano.py DIR_RODADA [DIR_RODADA ...] [--hgrid ARQ]
 
@@ -32,6 +39,8 @@ LIMITE = 1.0e19          # acima disso, em módulo, é _FillValue
 PONTOS = 8               # pontos por lado em cada quarto de célula
 CAMPOS = ("Foxx_taux", "Foxx_tauy", "Foxx_sen", "Foxx_evap", "Foxx_lwnet",
           "Foxx_swnet_vdr", "Foxx_swnet_idr", "Faxa_rain", "Sa_pslv", "So_t")
+ONDA_CURTA = ("Foxx_swnet_vdr", "Foxx_swnet_vdf", "Foxx_swnet_idr", "Foxx_swnet_idf")
+LV = 2.5e6               # calor latente de evaporação [J/kg]
 
 
 def le_netcdf(arq: Path, nomes: Tuple[str, ...]) -> Dict[str, np.ndarray]:
@@ -85,6 +94,38 @@ def pontos_da_celula(x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarr
     return v[1::2, 1::2].reshape(-1, 3), internos, pesos
 
 
+def calor(dados: Dict[str, np.ndarray], mar: np.ndarray) -> np.ndarray:
+    """Onda curta absorvida e calor líquido [W/m2], com zero nas caixas de terra,
+    como o mediador os manda à rota."""
+    curta = sum(dados[n] for n in ONDA_CURTA).ravel()
+    liquido = curta + (dados["Foxx_lwnet"] + dados["Foxx_sen"] + LV * dados["Foxx_evap"]).ravel()
+    return np.where(mar, np.stack([curta, liquido]), 0.0)
+
+
+def costa(fluxos: np.ndarray, mar: np.ndarray, perto: np.ndarray, dentro: np.ndarray,
+          pesos: np.ndarray) -> None:
+    """Perda dos fluxos nas células de mar com caixas de terra, pela média na área."""
+    area = pesos.sum(axis=1)
+    parte_mar = (pesos * mar[dentro]).sum(axis=1) / area
+    no_mar = mar[perto]
+    c = no_mar & (parte_mar < 0.999)
+    print(f"\nCélulas de mar com alguma caixa de terra: {c.sum()} de {no_mar.sum()} "
+          f"({100 * c.sum() / no_mar.sum():.1f} %).")
+    if not c.any():
+        return
+    terra = 100 * (1 - parte_mar[c])
+    print("Parte de terra nelas: mediana {:.1f} %, percentil 90 {:.1f} %, máximo {:.1f} %.".format(
+        *np.percentile(terra, [50, 90, 100])))
+    print("\n| fluxo [W/m2] | media_costa | perda_costa | pior_celula | perda_global |\n"
+          "| --- | ---: | ---: | ---: | ---: |")
+    for nome, f in zip(("onda curta", "calor líquido"), fluxos):
+        com_zeros = (pesos[c] * f[dentro[c]]).sum(axis=1) / area[c]
+        perda = com_zeros - com_zeros / parte_mar[c]
+        print(f"| {nome} | {np.average(com_zeros / parte_mar[c], weights=area[c]):.4g} | "
+              f"{np.average(perda, weights=area[c]):.3g} | {perda[np.abs(perda).argmax()]:.3g} | "
+              f"{(perda * area[c]).sum() / area[no_mar].sum():.3g} |")
+
+
 def mede(rodada: Path, hgrid: Path) -> None:
     arquivos = sorted(rodada.glob("*/mom6_import_*.nc"))
     if not arquivos:
@@ -101,14 +142,16 @@ def mede(rodada: Path, hgrid: Path) -> None:
     perto, dentro = caixa(centro, forma), caixa(internos, forma)
 
     soma: Dict[str, list] = {}
-    terra = []
+    terra, fluxos, mar = [], [], None
     for arq in arquivos:
-        dados = le_netcdf(arq, CAMPOS + ("Sx_omask",))
+        dados = le_netcdf(arq, CAMPOS + ONDA_CURTA + ("Sx_omask",))
         if "Sx_omask" in dados:
             mar = dados["Sx_omask"].ravel() >= 0.5
             no_mar = mar[perto]
             parte = (pesos * ~mar[dentro]).sum(axis=1)
             terra.append(parte[no_mar].sum() / area[no_mar].sum())
+            if {*ONDA_CURTA, "Foxx_lwnet", "Foxx_sen", "Foxx_evap"} <= dados.keys():
+                fluxos.append(calor(dados, mar))
         for campo in CAMPOS:
             if campo not in dados:
                 continue
@@ -133,6 +176,8 @@ def mede(rodada: Path, hgrid: Path) -> None:
         mg, vies, rms, desvio = np.mean(linhas, axis=0)
         razao = f"{100 * rms / desvio:.1f} %" if desvio > 0 else "-"
         print(f"| {campo} | {mg:.5g} | {vies:.3g} | {rms:.3g} | {desvio:.4g} | {razao} |")
+    if fluxos:
+        costa(np.mean(fluxos, axis=0), mar, perto, dentro, pesos)
 
 
 def main() -> None:
