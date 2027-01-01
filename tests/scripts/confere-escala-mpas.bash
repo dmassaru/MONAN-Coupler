@@ -6,6 +6,7 @@
 #
 # Usa malhas fictícias (642 e 2562 células), feitas com ncgen, e substitutos
 # de qsub, qstat, mpiexec e dos dois executáveis do MPAS. Confere:
+#   0. gera_gfs_wps.py: com um ungrib.exe fictício, gera, confere e recusa;
 #   1. gera_init_malha.py: opções copiadas dos atributos do init.nc, etapas,
 #      ligação do arquivo do WPS e a conferência (aceita e recusa);
 #   2. prepara_escala.py: namelist, streams, partições e as recusas;
@@ -40,7 +41,7 @@ netcdf x {
 dimensions: nCells = $2 ; nVertLevels = $3 ; nSoilLevels = 4 ; StrLen = 64 ; Time = UNLIMITED ;
 variables: char xtime(Time, StrLen) ; char mminlu(StrLen) ; double theta(nCells) ;${4:-}
   :config_init_case = 7 ; :config_start_time = "2026-03-29_00:00:00" ; :config_ztop = 30000. ;
-  :config_nvertlevels = $3 ; :config_met_prefix = "/velho/FILE" ; :config_input_sst = "NO" ;
+  :config_nvertlevels = $3 ; :config_nfglevels = 2 ; :config_met_prefix = "/velho/FILE" ; :config_input_sst = "NO" ;
   :config_met_interp = "YES" ; :config_blend_bdy_terrain = "NO" ; :config_static_interp = "NO" ;
 data: xtime = "2026-03-29_00:00:00" ; mminlu = "MODIFIED_IGBP_MODIS_NOAH" ;
 }
@@ -54,7 +55,7 @@ init_nc "${B}/x1.642.init.nc" 642 55
 init_nc "${T}/x1.2562.static.nc" 2562 55
 init_nc "${T}/x1.2562.init.nc" 2562 55
 grafo 2562 > "${T}/x1.2562.graph.info"
-touch "${T}/met/FILE:2026-03-29_00" "${B}/VEGPARM.TBL" "${B}/RRTMG_SW_DATA.DBL" "${B}/MOM_input"
+touch "${B}/VEGPARM.TBL" "${B}/RRTMG_SW_DATA.DBL" "${B}/MOM_input"
 echo xtime > "${B}/stream_list.atmosphere.output"
 cat > "${B}/namelist.atmosphere" << 'NML'
 &nhyd_model
@@ -91,6 +92,7 @@ cat > "${M}/namelist.init_atmosphere" << 'NML'
 /
 &dimensions
     config_nvertlevels = 41
+    config_nfglevels = 38
 /
 &data_sources
     config_geog_data_path = '/glade/geog/'
@@ -147,6 +149,42 @@ SH
 chmod +x "${T}"/pals/* "${T}/atmosphere_model"
 export PATH="${T}/pals:${PATH}" POLL=0
 
+# --- 0. gera_gfs_wps.py -------------------------------------------------------
+echo "gera_gfs_wps.py"
+W="${T}/wps"; mkdir -p "${W}/ungrib/Variable_Tables"; touch "${W}/ungrib/Variable_Tables/Vtable.GFS"
+cat > "${W}/ungrib.exe" << 'PY'
+#!/usr/bin/env python3
+import re, struct
+n = open("namelist.wps").read()
+data = re.search(r"start_date = '([^']*)'", n).group(1)
+prefixo = re.search(r"prefix = '([^']*)'", n).group(1)
+assert open("GRIBFILE.AAA", "rb").read(4) == b"GRIB"; open("Vtable").close()
+r = lambda b: struct.pack(">i", len(b)) + b + struct.pack(">i", len(b))
+sup = "PSFC PMSL SKINTEMP SOILHGT LANDSEA SEAICE SNOW SNOWH ST000010 ST010040 ST040100 ST100200 SM000010 SM010040 SM040100 SM100200".split()
+campos = [(c, v) for v in (200100., 100000., 50000.) for c in ("TT", "UU", "VV", "RH")]
+campos += [("GHT", v) for v in (100000., 50000.)] + [(c, 200100.) for c in sup]
+with open(f"{prefixo}:{data[:13]}", "wb") as f:
+    for c, v in campos:
+        t = lambda s, k: s.encode().ljust(k)
+        f.write(r(struct.pack(">i", 5)))
+        f.write(r(struct.pack(">24sf32s9s25s46sf3i", t(data, 24), 0., t("GFS", 32), t(c, 9), t("", 25), t("", 46), v, 4, 3, 0)))
+        f.write(r(b"0" * 28) + r(b"0" * 4) + r(b"0" * 48))
+PY
+chmod +x "${W}/ungrib.exe"
+grib() { python3 -c "import sys
+b = b'GRIB' + bytes([0, 0, 0, 2]) + bytes(20) + (2026).to_bytes(2, 'big') + bytes([3, $2, 0]) + bytes(20) + b'$3'
+open(sys.argv[1], 'wb').write(b)" "$1"; }
+grib "${T}/bom.grib2" 29 7777; grib "${T}/dia.grib2" 30 7777; grib "${T}/corte.grib2" 29 xxxx
+gfs() { python3 "${E}/gera_gfs_wps.py" "$@" --ref-init "${B}/x1.642.init.nc"; }
+passa "gera FILE:2026-03-29_00 (prefixo da referência)" gfs gera --grib "${T}/bom.grib2" --wps "${W}" --dest "${T}/met"
+passa "confere o arquivo gerado" gfs confere --arquivo "${T}/met/FILE:2026-03-29_00"
+cp "${T}/saida" "${T}/saida.gfs"
+passa "avisa config_nfglevels menor que os níveis" grep -q 'usará 3' "${T}/saida.gfs"
+recusa "recusa GRIB de outra data" "2026-03-30" gfs gera --grib "${T}/dia.grib2" --wps "${W}" --dest "${T}/m2"
+recusa "recusa GRIB incompleto" "incompleto" gfs gera --grib "${T}/corte.grib2" --wps "${W}" --dest "${T}/m3"
+head -c 900 "${T}/met/FILE:2026-03-29_00" > "${T}/cortado"
+recusa "recusa arquivo intermediário cortado" "completo" gfs confere --arquivo "${T}/cortado"
+
 # --- 1. gera_init_malha.py ----------------------------------------------------
 echo "gera_init_malha.py"
 gera() { python3 "${E}/gera_init_malha.py" "$@" --ref-init "${B}/x1.642.init.nc"; }
@@ -156,7 +194,7 @@ passa "monta a etapa init" gera init --entrada "${T}/x1.2562.static.nc" --graph 
 tem() { grep -qE "$2" "$1" || { echo "ausente em $1: $2"; return 1; }; }
 nml_init() {
   local n="${I}/namelist.init_atmosphere"
-  tem "$n" "config_nvertlevels = 55$" && tem "$n" "config_ztop = 30000\.$" &&
+  tem "$n" "config_nvertlevels = 55$" && tem "$n" "config_nfglevels = 3$" && tem "$n" "config_ztop = 30000\.$" &&
   tem "$n" "config_start_time = '2026-03-29_00:00:00'" && tem "$n" "config_met_prefix = 'FILE'" &&
   tem "$n" "config_static_interp = false" && tem "$n" "config_native_gwd_static = false" &&
   tem "$n" "config_vertical_grid = true" && tem "$n" "config_input_sst = false" &&

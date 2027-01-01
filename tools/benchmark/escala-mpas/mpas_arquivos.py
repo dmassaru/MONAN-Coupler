@@ -1,12 +1,13 @@
 """mpas_arquivos: leitura e edição dos arquivos de configuração do MPAS.
 
-Funções comuns a gera_init_malha.py e prepara_escala.py: cabeçalho NetCDF
-(pelo ncdump, sem depender do módulo netCDF4), namelist e streams.
+Funções comuns aos scripts deste diretório: cabeçalho NetCDF (pelo ncdump, sem
+depender do módulo netCDF4), namelist, streams e arquivo intermediário do WPS.
 
 INPE / CGCT / DIMNT, GT Acoplamento de Modelos
 """
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -171,6 +172,58 @@ def segundos(intervalo: str) -> Optional[int]:
     for parte in m.group(2).split(":"):
         s = 60 * s + int(parte)
     return s + 86400 * int(m.group(1) or 0)
+
+
+# ---------------------------------------------------------------------------
+# Arquivo intermediário do WPS (versão 5): registros sequenciais do Fortran,
+# em big-endian. Cada campo tem 5: versão, cabeçalho, projeção, vento, dados.
+# ---------------------------------------------------------------------------
+class CampoWps(NamedTuple):
+    data: str
+    nome: str
+    nivel: float
+    nx: int
+    ny: int
+
+
+_CAB_WPS = struct.Struct(">24sf32s9s25s46sf3i")
+
+
+def le_intermediario(arq: Path) -> List[CampoWps]:
+    campos: List[CampoWps] = []
+    tamanho_arq = arq.stat().st_size
+    with arq.open("rb") as f:
+        def registro(le: bool) -> bytes:
+            marca = f.read(4)
+            n = struct.unpack(">i", marca)[0] if len(marca) == 4 else -1
+            if n < 0 or f.tell() + n + 4 > tamanho_arq:
+                morre(f"{arq}: não é um arquivo intermediário do WPS completo, em big-endian")
+            dados = f.read(n) if le else b""
+            if not le:
+                f.seek(n, 1)
+            if f.read(4) != marca:
+                morre(f"{arq}: registro corrompido")
+            return dados
+
+        while f.tell() < tamanho_arq:
+            versao = registro(True)
+            if versao != struct.pack(">i", 5):
+                morre(f"{arq}: versão do formato intermediário diferente de 5")
+            cab = registro(True)
+            if len(cab) != _CAB_WPS.size:
+                morre(f"{arq}: cabeçalho de campo com {len(cab)} bytes")
+            v = _CAB_WPS.unpack(cab)
+            campos.append(CampoWps(v[0].decode().strip(), v[3].decode().strip(), v[6], v[7], v[8]))
+            for _ in range(3):
+                registro(False)
+    if not campos:
+        morre(f"{arq} está vazio")
+    return campos
+
+
+def niveis_intermediario(campos: List[CampoWps]) -> int:
+    """Níveis da temperatura: os isobáricos e o de superfície."""
+    return len({c.nivel for c in campos if c.nome == "TT"})
 
 
 def liga(origem: Path, destino: Path) -> None:
