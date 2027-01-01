@@ -3,7 +3,7 @@
 !! grade regular 360 x 180 do cap atmosférico.
 !!
 !! O teste de regressão tests/atmgrid compara duas versões de mpas_export
-!! e responde "o resultado mudou?". Este confere, sem MPI, as duas etapas
+!! e responde "o resultado mudou?". Este confere, sem MPI, as etapas
 !! de cálculo de map_cells_to_regular_grid (mpas_cell_binning_mod) contra
 !! valores esperados calculados à parte:
 !!
@@ -11,6 +11,10 @@
 !!                    trazida para [0°, 360°), latitude presa às linhas 1 e
 !!                    180 nos polos; soma e contagem por caixa; só as n
 !!                    primeiras células contam
+!!   pack_touched_boxes, add_packed_boxes
+!!                    só vão ao PET 0 as caixas com células, e a soma segue a
+!!                    ordem dos PETs: 1e16, 1 e -1e16, de três PETs, dão 0
+!!                    nessa ordem (1 se o segundo e o terceiro trocassem)
 !!   fill_empty_bins  uma caixa sem célula recebe a média dos vizinhos
 !!                    preenchidos (8 vizinhos, longitude periódica, latitude
 !!                    presa nas bordas); a caixa preenchida passa a servir de
@@ -33,7 +37,8 @@ program test_atm_grid
   use ESMF, only: ESMF_KIND_R8
   use coupler_constants_mod, only: ATM_NX, ATM_NY
   use mpas_atm_types_mod, only: MPAS_RKIND
-  use mpas_cell_binning_mod, only: bin_cells_local, fill_empty_bins
+  use mpas_cell_binning_mod, only: bin_cells_local, fill_empty_bins, &
+    pack_touched_boxes, add_packed_boxes, PACK_SIZE
   implicit none
 
   integer, parameter :: R8 = ESMF_KIND_R8
@@ -43,6 +48,7 @@ program test_atm_grid
   integer :: nfailures
   real(MPAS_RKIND) :: lon(NCEL), lat(NCEL), val(NCEL)
   real(R8), allocatable :: total(:,:), cont(:,:), buf(:,:)
+  real(R8), allocatable :: packed(:,:), packed_pets(:,:)
   integer :: i, j, n_pre, n_pos
 
   nfailures = 0
@@ -63,6 +69,33 @@ program test_atm_grid
   call check('bin: célula além de n não conta', cont(11, 101), 0.0_R8)
   call check('bin: contagem total igual a n', sum(cont), 6.0_R8)
   call check('bin: soma total', sum(total), 22.0_R8)
+
+  ! --- pack_touched_boxes e add_packed_boxes -------------------------------
+  ! um PET: o pacote devolve as mesmas somas e contagens
+  buf = total
+  call pack_touched_boxes(total, cont, packed)
+  call check('pack: uma coluna por caixa com células', real(size(packed, 2), R8), 5.0_R8)
+  call add_packed_boxes(packed, total, cont)
+  call check('pack: somas preservadas', maxval(abs(total - buf)), 0.0_R8)
+  call check('pack: contagens preservadas', sum(cont), 6.0_R8)
+
+  ! três PETs com células na mesma caixa, a última da grade; o segundo
+  ! também tem uma célula na caixa (1, 1)
+  allocate(packed_pets(PACK_SIZE, 0))
+  call append_pet(1.0e16_R8, .false.)
+  call append_pet(1.0_R8, .true.)
+  call append_pet(-1.0e16_R8, .false.)
+  call add_packed_boxes(packed_pets, total, cont)
+  call check('soma: ordem crescente de PET', total(ATM_NX, ATM_NY), 0.0_R8)
+  call check('soma: contagem de três PETs', cont(ATM_NX, ATM_NY), 3.0_R8)
+  call check('soma: caixa de um só PET', total(1, 1), 1.0_R8)
+  call check('soma: demais caixas sem contagem', sum(cont), 4.0_R8)
+
+  ! nenhum PET com células
+  cont = 0.0_R8
+  call pack_touched_boxes(total, cont, packed)
+  call add_packed_boxes(packed, total, cont)
+  call check('soma: sem células, grade zerada', maxval(abs(total)), 0.0_R8)
 
   ! --- fill_empty_bins -----------------------------------------------------
   call field_with_holes(buf, cont)
@@ -94,6 +127,27 @@ program test_atm_grid
   end if
 
 contains
+
+  !> Acrescenta a packed_pets as caixas de mais um PET: value na última caixa
+  !! da grade e, se in_first_box, também na primeira.
+  subroutine append_pet(value, in_first_box)
+    real(R8), intent(in) :: value
+    logical,  intent(in) :: in_first_box
+    real(R8), allocatable :: pet_count(:,:), pet_packed(:,:), pet_sum(:,:)
+
+    allocate(pet_sum(ATM_NX, ATM_NY), pet_count(ATM_NX, ATM_NY))
+    pet_sum   = 0.0_R8
+    pet_count = 0.0_R8
+    pet_sum(ATM_NX, ATM_NY)   = value
+    pet_count(ATM_NX, ATM_NY) = 1.0_R8
+    if (in_first_box) then
+      pet_sum(1, 1)   = value
+      pet_count(1, 1) = 1.0_R8
+    end if
+    call pack_touched_boxes(pet_sum, pet_count, pet_packed)
+    packed_pets = reshape([packed_pets, pet_packed], &
+                          [PACK_SIZE, size(packed_pets, 2) + size(pet_packed, 2)])
+  end subroutine append_pet
 
   !> Campo f(i, j) = i + 1000 j com contagem 1, exceto em quatro caixas vazias.
   subroutine field_with_holes(b, c)

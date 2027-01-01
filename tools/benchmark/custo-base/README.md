@@ -93,7 +93,7 @@ Como ler:
 - **Com troca a cada 1800 s, o total sobe 7,5 s.** A atmosfera, com o cap, passa a ser a mais lenta, e o custo do cap aparece no total. Com 152 PETs, ele cabia na espera pelo oceano.
 - **Com troca a cada 600 s, o total sobe 56 s.** A maior parte vem do oceano (+41 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e do mediador (+11 s). O cap sobe 35 s, mas a atmosfera ainda termina 6,5 s antes do oceano. O `c1-600` do C2, com a mesma configuração, deu 174,4 s, 2,3 s a menos.
 - **Sem os diagnósticos**, cada troca custa cerca de 0,26 s no cap e 0,025 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
-- **O trabalho do cap se repete por campo** (importação: `FieldGather` e `VMBroadcast` por campo; exportação: dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0182 s na exportação e 0,0004 s na importação, por campo e por troca.
+- **O trabalho do cap se repete por campo** (importação: `FieldGather` e `VMBroadcast` por campo; exportação: na versão medida, dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0182 s na exportação e 0,0004 s na importação, por campo e por troca.
 
 Os diagnósticos têm três chaves, todas ligadas na linha de base (desligá-las muda a comparação bit a bit dos arquivos):
 
@@ -436,7 +436,9 @@ O resultado fica em `$C2/custo_veg.md` e `$C2/custo_veg.json`.
 
 O custo no acoplador é praticamente o mesmo nas duas divisões, porque depende dos PETs da atmosfera, que são 128 em ambas. O que muda é a última coluna: com 152 PETs, a espera pelo oceano (30 s) escondia o custo da vegetação, e a mesma carga de 58,9 s acrescentava só 32 a 39 s ao total.
 
-A exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem (`ordered_sum_bcast`, `mpas_cell_binning.F90`).
+Na versão medida (até 01/01/2027), a exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem.
+
+Depois dessas medidas, a exportação passou a enviar só as caixas que têm células do PET (`ordered_sum_to_root`, `mpas_cell_binning.F90`), com a mesma ordem de soma. Os tempos desta seção são os da versão anterior; os da nova ainda não foram medidos na Jaci (`../escala-mpas/README.md`, seção 6.2).
 
 ### 9.6 Como os dados sintéticos são gerados e qual é a conta da carga
 
