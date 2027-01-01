@@ -18,7 +18,8 @@ máscara. O vizinho mais próximo quase nunca pega uma dessas caixas; a média n
 área pega, e o fluxo da célula costeira cai na proporção da terra. A última
 tabela mede essa perda nas células de mar com alguma caixa de terra, na média
 do período. A perda vale para o método conservativo, qualquer que seja o método
-com que a rodada foi feita.
+com que a rodada foi feita, e sem a correção que o mediador faz depois da rota
+(average_fluxes_over_sea, em med_export.F90): é o tamanho do erro que ela tira.
 
 Uso: module load cray-python
      python3 mede_rota_oceano.py DIR_RODADA [DIR_RODADA ...] [--hgrid ARQ]

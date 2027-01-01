@@ -221,6 +221,11 @@ module med_cap_types_mod
     !> Máscara terra/oceano real (So_omask) na grade ATM, obtida uma vez.
     type(ESMF_Field) :: omask
     logical          :: omask_done = .false.   !< regrid da máscara já tentado
+    !> Parte de mar que a rota atm2ocn vê em cada célula da grade do oceano
+    !! [0 a 1]: a máscara de terra dos fluxos, interpolada por ela uma vez
+    !! (med_export, regrid_sea_fraction). É 0 ou 1 com o vizinho mais próximo.
+    type(ESMF_Field) :: sea_frac
+    logical          :: sea_frac_done = .false.   !< sea_frac já calculada
   end type med_ocn_fields_t
 
   !> Gelo marinho (SIS2) na grade ATM: fração, temperatura de pele, albedos por
