@@ -3,7 +3,7 @@
 INPE / CGCT / DIMNT, Grupo de Trabalho para Acoplamento de Modelos.
 MONAN-A 2.0 (MPAS 8.3.1) com MOM6 e SIS2, NUOPC/ESMF 8.9.1.
 
-Versão 0.6 (25/12/2026), resultados de 26/12/2026, texto de 28/12/2026. O que os resultados indicam para a vegetação está na seção 11. Os testes foram repetidos na Jaci com 164 PETs (128 + 32 + 4), divisão que equilibra a atmosfera e o oceano: são os resultados principais (seções 2.1 e 9.5). Os de 152 PETs (128 + 20 + 4) ficam como referência (seções 2.2 e 9.5). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), e as etapas do cap da atmosfera (seção 6 do relatório). A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
+Versão 0.6 (25/12/2026), resultados de 26/12/2026, C2 repetido e texto revisto em 01/01/2027, com a exportação otimizada do cap (seção 9.5). O que os resultados indicam para a vegetação está na seção 11. Os testes foram repetidos na Jaci com 164 PETs (128 + 32 + 4), divisão que equilibra a atmosfera e o oceano: são os resultados principais (seções 2.1 e 9.5). Os de 152 PETs (128 + 20 + 4) ficam como referência (seções 2.2 e 9.5). A 0.6 acrescenta o experimento C2, com um componente sintético de vegetação (seção 9), e as etapas do cap da atmosfera (seção 6 do relatório). A 0.5 mede o cap da atmosfera no PET 0, compara C1 com o `total time` do MPAS em C0 (sem o lançamento do `mpiexec`), usa caminhos absolutos e copia, em vez de ligar, os arquivos que o MOM6 regrava. A 0.4 separa, em cada conector, a transferência da espera embutida (seção 5.2). A 0.3 acrescenta ao relatório o custo computacional de cada componente (Run × PETs). A 0.2 acrescenta as regiões de tempo do mediador (seção 5). As suposições que precisam ser conferidas na primeira execução estão marcadas como **S1** a **S10** (seção 6).
 
 ## 1. Para que serve
 
@@ -93,7 +93,7 @@ Como ler:
 - **Com troca a cada 1800 s, o total sobe 7,5 s.** A atmosfera, com o cap, passa a ser a mais lenta, e o custo do cap aparece no total. Com 152 PETs, ele cabia na espera pelo oceano.
 - **Com troca a cada 600 s, o total sobe 56 s.** A maior parte vem do oceano (+41 s, porque o MOM6, com `DT = 900 s`, passa a dar um passo por troca, 144 em vez de 96 por dia) e do mediador (+11 s). O cap sobe 35 s, mas a atmosfera ainda termina 6,5 s antes do oceano. O `c1-600` do C2, com a mesma configuração, deu 174,4 s, 2,3 s a menos.
 - **Sem os diagnósticos**, cada troca custa cerca de 0,26 s no cap e 0,025 s no mediador, contra 0,48 s de integração do MPAS por passo de 600 s.
-- **O trabalho do cap se repete por campo** (importação: `FieldGather` e `VMBroadcast` por campo; exportação: na versão medida, dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0182 s na exportação e 0,0004 s na importação, por campo e por troca.
+- **O trabalho do cap se repete por campo** (importação: `FieldGather` e `VMBroadcast` por campo; exportação: na versão medida, dois `MPI_Gather` e dois `MPI_Bcast` por campo, na média em caixas de 1°). O experimento C2 mediu o custo por campo (seção 9.5): 0,0182 s na exportação e 0,0004 s na importação, por campo e por troca. Com a exportação otimizada de 01/01/2027, a exportação cai para 0,0010 s, e o cap de C1, de 7,5 para 2,0 s a cada 3600 s (uma rodada). O total de C1 não diminui, porque o oceano passa a ser o mais lento.
 
 Os diagnósticos têm três chaves, todas ligadas na linha de base (desligá-las muda a comparação bit a bit dos arquivos):
 
@@ -404,7 +404,24 @@ O resultado fica em `$C2/custo_veg.md` e `$C2/custo_veg.json`.
 
 ### 9.5 Resultados na Jaci
 
-**Com 164 PETs (26/12/2026), resultado principal.** Validação bit a bit com 20 campos em cada sentido: PASS contra a `BENCH164-REF` (job 924920), 73 arquivos iguais e nenhum diferente. Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simulado:
+**Com 164 PETs e a exportação otimizada (01/01/2027), resultado principal.** O cap passou a enviar ao PET 0 só as caixas que têm células de cada PET (`ordered_sum_to_root`, `mpas_cell_binning.F90`), com a mesma ordem de soma. Os campos da vegetação usam a mesma rotina. Com 20 campos em cada sentido: PASS contra a `BENCH164-REF`, 73 arquivos iguais. **Uma rodada de cada**, em `$BENCH/c2-export`; tempos em segundos por dia simulado:
+
+| Experimento | Cap da atmosfera | Conectores | Total no acoplador | ATM + VEG | OCN | C2 − C1 no tempo total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `v1` | 0,04 | 0,16 | 0,20 | 77,1 | 85,6 | −0,4 |
+| `v6` | 0,21 | 0,10 | 0,32 | 77,4 | 85,7 | −0,1 |
+| `v12` | 0,41 | 0,11 | 0,52 | 77,6 | 86,5 | +0,2 |
+| `v20` | 0,68 | 0,11 | 0,80 | 77,9 | 86,7 | +1,1 |
+| `v6-600` | 1,26 | 0,67 | 1,92 | 88,7 | 126,0 | −1,1 |
+
+Referências C1: 121,8 s a cada 3600 s e 173,9 s a cada 600 s. Os experimentos com carga e o `v20-600` não foram repetidos.
+
+1. **A troca custa quase 9 vezes menos.** Com 6 campos em cada sentido, o custo por dia cai de 2,7 para 0,3 s a cada 3600 s e de 16,8 para 1,9 s a cada 600 s: 0,4 % e 2,5 % de C0.
+2. **O custo continua proporcional ao número de campos** (R² de 0,9995 ou mais): 0,0010 s na exportação, que era 0,0182 s, e 0,0004 s na importação, por campo e troca.
+3. **C2 − C1 não mede a vegetação nesta série.** O oceano é o mais lento, a espera por ele esconde o custo, e as diferenças são do tamanho da variação entre rodadas. Vale o total no acoplador.
+4. **A 600 s, o que pesa é o acoplamento inteiro mais frequente.** C1 sobe 52 s: cerca de 40 s no oceano, que provavelmente passa a dar passos mais curtos, e cerca de 11 s no restante, valor compatível com o do mediador na série anterior. A vegetação quase não participa.
+
+**Com 164 PETs e a exportação anterior (26/12/2026).** Validação bit a bit com 20 campos em cada sentido: PASS contra a `BENCH164-REF` (job 924920), 73 arquivos iguais e nenhum diferente. Matriz da seção 9.2, **uma rodada de cada**. Tempos em segundos por dia simulado:
 
 | Experimento | Cap da atmosfera | Conectores | Total no acoplador | Carga | ATM + VEG | OCN | C2 − C1 no tempo total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -438,7 +455,7 @@ O custo no acoplador é praticamente o mesmo nas duas divisões, porque depende 
 
 Na versão medida (até 01/01/2027), a exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem.
 
-Depois dessas medidas, a exportação passou a enviar só as caixas que têm células do PET (`ordered_sum_to_root`, `mpas_cell_binning.F90`), com a mesma ordem de soma. A 60 km, a exportação dos 13 campos caiu de 5,8 para 0,3 s por dia com 128 PETs e de 44,6 para 0,4 s com 1024 (`../escala-mpas/README.md`, seção 6.2). Os campos da vegetação passam pela mesma rotina (`mpas_veg_exchange.F90` chama `state_set_field_1d`), mas o C2 não foi repetido: os tempos desta seção são os da versão anterior.
+Com a exportação atual, a 60 km, a dos 13 campos reais caiu de 5,8 para 0,3 s por dia com 128 PETs e de 44,6 para 0,4 s com 1024 (`../escala-mpas/README.md`, seção 6.2).
 
 ### 9.6 Como os dados sintéticos são gerados e qual é a conta da carga
 
@@ -491,103 +508,83 @@ Por isso, os tempos do cap e dos conectores valem para um modelo real que troque
 
 ## 10. O que muda com a resolução das grades
 
-> Os custos do cap nas seções 10 e 11 são os da exportação anterior a 01/01/2027. Com a exportação atual, o cap quase não cresce com os PETs (`../escala-mpas/README.md`, seção 6.2), e as estimativas que dependem dele ficam pessimistas.
-
-Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). **Nenhuma outra resolução foi testada.** Os fatores abaixo são estimativas, por contagem de pontos e de passos e pela leitura do código.
+Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). A atmosfera sozinha e o sistema acoplado, com o oceano na grade atual, foram medidos também a 60 km (`../escala-mpas/README.md`). O C2 e a grade fina do oceano não: o que se diz deles abaixo é estimativa.
 
 | O que aumenta | Efeito esperado |
 | --- | --- |
 | malha da atmosfera, de 120 para 60 km, com os mesmos 128 PETs | 4 vezes mais células e o dobro de passos: até cerca de 8 vezes mais cálculo. O custo de cada troca quase não muda, porque a grade de 1° é a mesma, e passa a pesar menos em proporção |
-| PETs da atmosfera, para compensar a malha mais fina | o custo de cada troca também cresce, perto da proporção do número de PETs: na exportação, cada PET envia a grade global inteira ao PET 0, que soma as cópias uma a uma |
-| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo: o custo de cada troca deve crescer perto de 4 vezes, e exige mudar o código (ver abaixo) |
+| PETs da atmosfera, para compensar a malha mais fina | com a exportação atual, o custo de cada troca quase não cresce: a 60 km, o cap vai de 4,0 s por dia com 128 PETs a 5,0 s com 1024. Com a anterior, ia de 9,5 a 49,5 s |
+| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo na difusão e na importação; exige mudar o código (ver abaixo). Não medido |
 | grade do oceano | o custo do cap da atmosfera não muda. As interpolações com o oceano crescem, a partir de um valor hoje pequeno. O oceano fica mais lento, e a divisão 128 + 32 + 4 deixa de ser equilibrada |
 
 ### 10.1 Exemplo: 6 campos em cada sentido
 
-O ponto de partida são os valores medidos: 77 s por dia para a atmosfera sozinha (C0, seção 2.1) e, para os 6 campos, 2,7 s com troca a cada 3600 s e 16,8 s a cada 600 s (seção 9.5). A tabela supõe que o cálculo escala perfeitamente com os PETs e que o custo da troca cresce em proporção aos PETs e aos pontos da grade de troca. As porcentagens são em relação à atmosfera:
+Só a primeira linha foi medida por inteiro. Nas de 60 km, a atmosfera sozinha é medida, e a troca é calculada: exportação medida dos 13 campos ÷ 13 × 6, importação de 0,0004 s por campo e troca e conectores como no C2. As porcentagens são em relação à atmosfera sozinha:
 
-| Malha, PETs da atmosfera e grade de troca | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
+| Malha e PETs da atmosfera, troca em 1° | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
 | --- | ---: | ---: | ---: |
-| 120 km, 128 PETs, 1° (medido) | 77 | 2,7 s (3,5 %) | 16,8 s (22 %), a cada 600 s |
-| 60 km, 128 PETs, 1° | ≈ 620 | 3 s (0,4 %) | 34 s (5 %), a cada 300 s |
-| 60 km, 512 PETs, 1° | ≈ 150 | 11 s (7 %) | 130 s (87 %), a cada 300 s |
-| 60 km, 512 PETs, 0,5° | ≈ 150 | 44 s (28 %) | 540 s (350 %), a cada 300 s |
+| 120 km, 128 PETs (medido) | 77 | 0,3 s (0,4 %) | 1,9 s (2,5 %), a cada 600 s |
+| 60 km, 128 PETs | 518 | ≈ 0,3 s (0,1 %) | ≈ 4 s (1 %), a cada 300 s |
+| 60 km, 512 PETs | 127 | ≈ 0,3 s (0,3 %) | ≈ 4 s (3 %), a cada 300 s |
+| 60 km, 1024 PETs | 68 | ≈ 0,3 s (0,5 %) | ≈ 4 s (6 %), a cada 300 s |
 
-Uma malha mais fina costuma vir com mais PETs, e por isso as duas últimas linhas são as mais realistas. Com troca a cada passo, a exportação do cap custaria quase tanto quanto a própria atmosfera, ou várias vezes mais com a grade de 0,5°. Nessa grade, até a troca a cada 3600 s deixa de ter custo reduzido no cap atual. A frequência de troca continua a ser o fator principal, e reduzir o custo da exportação ganha importância.
+Com a exportação anterior, que crescia com os PETs, a troca a cada passo custaria mais que a própria atmosfera com 1024 PETs. Com a atual, o custo fica pequeno em todas as linhas.
 
 ### 10.2 A grade de troca de 1° está fixa no código
 
 Ela não é uma opção do `nuopc.input` (`grid_res_deg` só muda os arquivos de diagnóstico). O tamanho está em `ATM_NX` e `ATM_NY` (`src/shared/coupler_constants.F90`), que também definem a malha de fluxo do mediador, e o espaçamento de 1,0° está escrito à parte em `mpas_cell_binning.F90` e em `state_get_field_1d` (`mpas_adapter.F90`). Mudá-la exige alterar o Fortran, recompilar e criar uma linha de base nova, porque os resultados mudam.
 
-- **Memória no PET 0.** A exportação reserva ali duas cópias da grade global por PET: 133 MB hoje; cerca de 530 MB com 512 PETs ou com 0,5°; cerca de 2,1 GB com os dois.
+- **Memória no PET 0.** A exportação recebe ali só as caixas com células, no máximo cerca de 4 MB por campo a 60 km. Na versão anterior, eram 133 MB com 128 PETs e cerca de 1 GB com 1024.
 - **Refinar só a grade de troca não traz detalhe novo.** A malha de 120 km tem menos células (40 962) do que a grade de 1° tem caixas (64 800), e as caixas vazias já são preenchidas pelas vizinhas.
 - **Refinar só a malha perde detalhe na troca.** Com 60 km (163 842 células), cada caixa de 1° faz a média de cerca de 2,5 células, e de 4 perto do equador. A vegetação receberia essa média.
 
 ### 10.3 Consequências para a vegetação
 
-O limite entre custo aceitável e custo elevado, medido aqui, não pode ser levado direto para outra resolução. O teste mais útil é repetir C0, C1 e o C2 com 6 campos na resolução operacional prevista, com o MONAN a 60 km, e com uma nova divisão de PETs que equilibre a atmosfera e o oceano (seção 10.4). Um modelo de vegetação na malha do MPAS dispensaria a média em caixas, e boa parte destas contas não se aplicaria a ele.
+O limite entre custo aceitável e custo elevado, medido aqui, não pode ser levado direto para outra resolução. C0 e C1 já foram medidos com o MONAN a 60 km. Faltam o C2 nessa malha e o oceano na grade operacional, com uma divisão de PETs que os equilibre (seção 10.4). Um modelo de vegetação na malha do MPAS dispensaria a média em caixas, e boa parte destas contas não se aplicaria a ele.
 
 ### 10.4 Estimativa para a janela operacional de 2 horas
 
-A operação prevista no CPTEC dá 2 horas e 30 nós da Jaci ao sistema acoplado, com o MONAN a 60 km e o MOM6 e o SIS2 numa grade compatível, ainda não definida. **Quantos dias simulados cabem nessa janela? Com cerca de 650 PETs, a estimativa é de 26 a 37 dias.** É uma ordem de grandeza: nada foi medido a 60 km.
+A operação prevista no CPTEC dá 2 horas e 30 nós da Jaci ao sistema acoplado, com o MONAN a 60 km e o MOM6 e o SIS2 numa grade compatível, ainda não definida. **Com 656 PETs, a estimativa é de 27 a 39 dias simulados na janela; com 1312, de 51 a 74.** A atmosfera e o cap foram medidos a 60 km; o oceano é estimado, e é ele que limita todas as linhas.
 
-| PETs (atmosfera + oceano + gelo) | Nós | Tempo por dia simulado | Dias em 2 h, ideal | Com 30 % de margem |
-| --- | ---: | ---: | ---: | ---: |
-| 164 (128 + 32 + 4) | 3 | 674 s | 10 | 7 |
-| 328 (256 + 64 + 8) | 4 | 342 s | 20 | 14 |
-| **656 (512 + 128 + 16)** | **6** | **184 s** | **37** | **26** |
-| 1312 (1024 + 256 + 32) | 11 | 142 s | 48 | 34 |
-| 2624 (2048 + 512 + 64) | 21 | 166 s | 41 | 29 |
+| PETs (atmosfera + oceano + gelo) | Nós | Atmosfera + cap (medido) | Oceano (estimado) | Tempo por dia simulado | Dias em 2 h, ideal | Com 30 % de margem |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 164 (128 + 32 + 4) | 3 | 514 s | 663 s | 674 s | 10 | 7 |
+| 328 (256 + 64 + 8) | 4 | 252 s | 332 s | 342 s | 20 | 14 |
+| **656 (512 + 128 + 16)** | **6** | **126 s** | **166 s** | **177 s** | **39** | **27** |
+| 1312 (1024 + 256 + 32) | 11 | 67 s | 83 s | 94 s | 74 | 51 |
 
-Os nós supõem 128 PETs por nó, como nos testes, e nós separados para cada componente. Nas duas primeiras linhas, o oceano é o mais lento, e mais PETs para ele melhorariam o resultado.
+Os nós supõem 128 PETs por nó e nós separados para cada componente.
 
-**A conta.** Com *m* = PETs da atmosfera ÷ 128, em segundos por dia simulado:
+**A conta.** Tempo por dia = máx(atmosfera + cap, oceano) + 11 s do mediador; dias = (7200 − 300) ÷ tempo por dia.
 
-```
-atmosfera = 572/m + 7,5·m        oceano = 663/m
-tempo por dia = máx(atmosfera, oceano) + 11
-dias = (7200 − 300) ÷ tempo por dia
-```
+- **Oceano:** tempo medido na grade atual (82,8 s com 32 PETs) × 8, por uma grade com o dobro da resolução e metade do passo, com escalabilidade ideal. É a hipótese mais incerta.
+- **Mediador:** 2,7 s medidos × 4, por cautela.
+- **Inicialização (5 minutos) e margem de 30 %:** hipóteses.
 
-| Parcela | Origem |
-| --- | --- |
-| 572 | integração medida (68 s) × 8, por 4 vezes mais células e o dobro de passos, mais diagnóstico e saída (7 s) × 4 |
-| 7,5·m | cap da atmosfera medido (7,5 s), com troca a cada 3600 s na grade de 1°; cresce com os PETs |
-| 663 | oceano medido (82,8 s) × 8; hipótese de uma grade com o dobro da resolução e metade do passo |
-| 11 | mediador medido (2,7 s) × 4; hipótese conservadora, porque a malha de fluxo continua em 1° |
-| 300 | reserva de 5 minutos para a inicialização (hipótese) |
-| margem de 30 % | hipótese, para perda de escalabilidade, escrita de arquivos e variação da máquina |
+**Trinta nós bastam?** Pela estimativa, sim, para previsões de até 30 dias: 6 nós dão 27 dias com margem, e 11 nós, 51. A resposta final depende do prazo de previsão, ainda não definido. Assimilação de dados, pré e pós-processamento não estão na conta.
 
-**Trinta nós bastam?** Para o acoplador atual, sim: 11 nós já dão perto do máximo. Com mais PETs, o cálculo diminui, mas o cap cresce, e o equilíbrio fica perto de 1 100 PETs na atmosfera. Se bastam para a operação, depende do prazo de previsão, que ainda não foi definido: para 10 ou 15 dias, 6 nós dariam conta com folga; para 30 dias, seriam 11, com pouca folga. Os nós que sobram poderiam:
-
-- rodar um conjunto de previsões: 5 membros de 6 nós ao mesmo tempo, com cerca de 26 dias cada;
-- ficar para o pré e o pós-processamento, ou para a vegetação;
-- render mais dias, se a exportação do cap for otimizada. Com 1312 PETs e a exportação 10 vezes mais rápida (estimativa), seriam cerca de 68 dias no caso ideal e 47 com margem.
-
-**Efeito da vegetação,** com 656 PETs e 6 campos em cada sentido, sem contar o cálculo dela e no caso ideal: de 37 para cerca de 35 dias com troca a cada 3600 s. Se só a vegetação trocar a cada passo de 300 s, seriam cerca de 22 dias. Se todo o sistema trocar a cada passo, com o cap atual, cerca de 9 dias, ou 11 sem os diagnósticos.
-
-**Limites**
-
-- A linha de 656 PETs é a mais segura, porque mantém as 320 células por PET dos testes. Com 1312 PETs são 160, perto do mínimo de 150 usado em `docs/uso-analisa-balanceamento.md`, e a escalabilidade ideal é otimista.
-- Assimilação de dados, pré e pós-processamento não estão na conta. Se usarem a mesma janela, sobra menos tempo.
-- Para confirmar, bastam rodadas de um dia a 60 km com 3, 6 e 11 nós. O primeiro passo, só com a atmosfera, está preparado em `../escala-mpas`. Faltam definir a grade do MOM6 e do SIS2 e o prazo de previsão.
+**Efeito da vegetação,** com 6 campos em cada sentido e sem o cálculo dela: a troca (seção 10.1) caberia na espera pelo oceano em todas as linhas.
 
 ## 11. O que os resultados indicam para a vegetação
 
-Esta seção resume a análise do relatório técnico (versão 18, 28/12/2026, seções 5.1 a 5.3 e 5.6). Os tempos de C1 e do C2 foram medidos, com 164 PETs; a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
+Os tempos de C1 e do C2 foram medidos, com 164 PETs e a exportação otimizada do cap (seção 9.5); a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
 
-### 11.1 Direção preliminar: a frequência de troca decide
+### 11.1 Direção preliminar: o custo da troca deixa de excluir o acoplador
 
 Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
 
-| Frequência de troca | Custo por dia simulado | Em relação a C0 | Direção | Origem do número |
-| --- | ---: | ---: | --- | --- |
-| uma vez por dia | ≈ 0,1 s | 0,1 % | acoplador | calculado: 2,7 s ÷ 24 |
-| a cada 3600 s | 2,7 s | 3,5 % | acoplador | medido, uma rodada |
-| a cada 1800 s | ≈ 5,5 s | 7 % | faixa intermediária | calculado, proporcional às trocas |
-| a cada 600 s (passo da atmosfera) | 16,8 s | 22 % | núcleo do MONAN-A, ou acoplador com o cap otimizado | medido, uma rodada |
+| Frequência de troca | Exportação anterior | Exportação atual | Em relação a C0 | Origem do número atual |
+| --- | ---: | ---: | ---: | --- |
+| uma vez por dia | ≈ 0,1 s | ≈ 0,01 s | 0,02 % | calculado: 0,3 s ÷ 24 |
+| a cada 3600 s | 2,7 s | 0,3 s | 0,4 % | medido, uma rodada |
+| a cada 1800 s | ≈ 5,5 s | ≈ 0,6 s | 0,8 % | calculado, proporcional às trocas |
+| a cada 600 s (passo da atmosfera) | 16,8 s | 1,9 s | 2,5 % | medido, uma rodada |
 
-O limite entre as linhas é um julgamento, não um ponto medido. O que pesa é o número de campos que a atmosfera **envia** (seção 9.5). Ela já exporta boa parte do que uma vegetação precisa, como radiação, chuva, vento e temperatura. Se esses campos fossem aproveitados e só 6 voltassem, a troca custaria cerca de 0,1 s por dia a cada 3600 s e 0,9 s a cada 600 s (estimativa).
+Com a exportação anterior, a troca a cada passo custava 22 % de C0, e a direção preliminar era levar essa parte ao núcleo do MONAN-A. Com a atual, o custo da troca é pequeno em todas as frequências. A escolha passa a depender de outros pontos:
+
+- **Falta um intervalo de troca próprio.** Hoje a vegetação não pode trocar com mais frequência que o oceano: `dt_veg` só aceita múltiplos de `dt_coupling` (`src/shared/veg_config.F90`), a sequência do driver tem um só laço (`src/driver/esm.F90`), e o cap da atmosfera integra `dt_coupling` inteiro a cada chamada (`src/caps/atmos/mpas_cap_MONAN.F90`). Um laço interno dado por `run_sequence_file` não resolve: a atmosfera avançaria tempo demais. Trocar a cada 600 s obriga todo o sistema a fazê-lo, e C1 sobe de 122 para 174 s por dia. Com um intervalo próprio, o total ficaria perto de 125 s (estimativa), mas é preciso alterar o driver e o cap e validar de novo.
+- **A resposta da vegetação chega com um ciclo de atraso.**
+- **A troca passa por uma grade de 1°,** que perde detalhe com a malha de 60 km (seção 10.2).
 
 ### 11.2 Como o custo no núcleo é inferido
 
@@ -598,13 +595,13 @@ T_acoplador = T_calculo + T_troca        T_nucleo ≈ T_calculo
 T_acoplador − T_nucleo ≈ T_troca
 ```
 
-`T_calculo` é o tempo do próprio modelo de vegetação, ainda desconhecido, e se cancela na diferença. `T_troca` é o **custo adicional da troca no acoplador**: 2,7 s por dia a cada 3600 s e 16,8 s a cada 600 s. A inferência supõe, sem teste, que:
+`T_calculo` é o tempo do próprio modelo de vegetação, ainda desconhecido, e se cancela na diferença. `T_troca` é o **custo adicional da troca no acoplador**: 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s. A inferência supõe, sem teste, que:
 
 - o cálculo custa o mesmo nos dois lugares, com os mesmos PETs e a mesma frequência;
 - no núcleo, ler os campos, já na memória de cada PET, tem custo próximo de zero;
 - a vegetação não torna mais lento o restante do MONAN-A.
 
-Por essa conta, o núcleo tem o menor custo computacional nas duas frequências. A cada 3600 s, o acoplador é preferível porque o custo adicional é pequeno e a vegetação continua um componente separado, mais fácil de manter e de substituir. A cada 600 s, o custo adicional passa a pesar mais que essa vantagem.
+Por essa conta, o núcleo tem o menor custo computacional nas duas frequências, mas a diferença é pequena. O acoplador mantém a vegetação como componente separado, mais fácil de manter e de substituir.
 
 **Uma combinação possível,** também não testada: a parte rápida da vegetação (fotossíntese, transpiração) no núcleo, a cada passo, e a parte lenta (área foliar, biomassa) no acoplador, em trocas pouco frequentes.
 
@@ -624,11 +621,11 @@ A tabela compara os dois modos com uma terceira opção, somar os mesmos 96 PETs
 | tempo total | 180 | ≈ 133 | ≈ 124 |
 | recursos (PET·s) | 29 600 | ≈ 34 600 | ≈ 32 200 |
 
-As estimativas supõem escalabilidade ideal e cap proporcional aos PETs da atmosfera. As parcelas foram arredondadas.
+A tabela usa o cap anterior; as estimativas supõem escalabilidade ideal e aquele cap, proporcional aos PETs da atmosfera. As parcelas foram arredondadas. Com o cap atual, de 2 s, as duas opções de 260 PETs ficariam abaixo do oceano (84 s), e o tempo total seria praticamente o mesmo (conta, sem medida).
 
 - **Só compensa se o cálculo da vegetação for pesado.** Com essa carga, que não representa uma vegetação real, o total cairia cerca de 31 %, com 9 % mais recursos. Com uma vegetação de 3 s por dia, o ganho seria de no máximo 3 s.
-- **Não reduz o custo da troca,** que está na exportação do cap.
+- **Não reduz o custo da troca,** que não depende de onde a vegetação calcula.
 - **A resposta da vegetação chega um ciclo mais tarde.** Isso pouco afeta a área foliar, mas prejudicaria a fotossíntese e a transpiração, que seguem o ciclo diurno.
-- **Somar os PETs à atmosfera seria quase tão rápido,** sem esse atraso. A diferença vem do cap, que cresce com os PETs e diminuiria com a otimização.
+- **Somar os PETs à atmosfera é tão bom quanto,** com o cap atual, e não tem esse atraso.
 
-A direção preliminar não muda, e o modo sequencial, o mais simples, continua a ser o sugerido. Nenhum teste do modo concorrente está previsto.
+O modo sequencial, o mais simples, continua a ser o sugerido. Nenhum teste do modo concorrente está previsto.
