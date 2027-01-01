@@ -14,7 +14,7 @@ Uso (nó de login, módulos do run/setenv-gnu.bash e cray-python):
   # 2. condição inicial
   python3 gera_init_malha.py init --ref-init x1.40962.init.nc \\
       --entrada x1.163842.static.nc --graph x1.163842.graph.info \\
-      --modelo DIR_MONAN --met DIR_FILE --dest DIR
+      --modelo DIR_MONAN --met DIR_WPS --dest DIR
   # 3. depois do job, a conferência contra a referência
   python3 gera_init_malha.py confere --ref-init x1.40962.init.nc \\
       --entrada DIR/x1.163842.init.nc
@@ -89,6 +89,11 @@ def liga_met(a, ref: ma.Cabecalho, texto: str) -> str:
                 ma.liga(f, a.dest / f.name)
         texto = ma.nml_troca(texto, chave, f"'{prefixo}'")
         ok(f"{chave}: {achados[0].name}")
+        if chave == "config_met_prefix":
+            niveis = ma.niveis_intermediario(ma.le_intermediario(achados[0]))
+            if int(ma.nml_le(texto, "config_nfglevels") or 0) < niveis:
+                aviso(f"config_nfglevels sobe para {niveis}, os níveis de {achados[0].name}")
+                texto = ma.nml_troca(texto, "config_nfglevels", str(niveis))
     return texto
 
 
