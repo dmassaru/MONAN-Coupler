@@ -438,7 +438,7 @@ O custo no acoplador é praticamente o mesmo nas duas divisões, porque depende 
 
 Na versão medida (até 01/01/2027), a exportação tem custo elevado porque, a cada campo, cada um dos 128 PETs envia ao PET 0 a grade global inteira duas vezes, as somas e as contagens (133 MB no total), embora tenha só cerca de 320 células, e o PET 0 soma as 128 grades em ordem.
 
-Depois dessas medidas, a exportação passou a enviar só as caixas que têm células do PET (`ordered_sum_to_root`, `mpas_cell_binning.F90`), com a mesma ordem de soma. Os tempos desta seção são os da versão anterior; os da nova ainda não foram medidos na Jaci (`../escala-mpas/README.md`, seção 6.2).
+Depois dessas medidas, a exportação passou a enviar só as caixas que têm células do PET (`ordered_sum_to_root`, `mpas_cell_binning.F90`), com a mesma ordem de soma. A 60 km, a exportação dos 13 campos caiu de 5,8 para 0,3 s por dia com 128 PETs e de 44,6 para 0,4 s com 1024 (`../escala-mpas/README.md`, seção 6.2). Os campos da vegetação passam pela mesma rotina (`mpas_veg_exchange.F90` chama `state_set_field_1d`), mas o C2 não foi repetido: os tempos desta seção são os da versão anterior.
 
 ### 9.6 Como os dados sintéticos são gerados e qual é a conta da carga
 
@@ -490,6 +490,8 @@ O descarte acontece em `mpas_veg_import` (`mpas_veg_exchange.F90`): os valores c
 Por isso, os tempos do cap e dos conectores valem para um modelo real que troque o mesmo número de campos nessa grade. O tempo da carga não é estimativa do custo de uma vegetação real: serve só para mostrar o que acontece quando ATM + VEG passa a ser o mais lento.
 
 ## 10. O que muda com a resolução das grades
+
+> Os custos do cap nas seções 10 e 11 são os da exportação anterior a 01/01/2027. Com a exportação atual, o cap quase não cresce com os PETs (`../escala-mpas/README.md`, seção 6.2), e as estimativas que dependem dele ficam pessimistas.
 
 Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). **Nenhuma outra resolução foi testada.** Os fatores abaixo são estimativas, por contagem de pontos e de passos e pela leitura do código.
 

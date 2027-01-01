@@ -75,7 +75,7 @@ Sem `x1.163842.static.nc`, a etapa `static` do `gera_init_malha.py` o cria a par
 
 ## 6. Sistema acoplado (C1) com a atmosfera a 60 km
 
-Mede o custo do cap da atmosfera com mais PETs, que a estimativa da janela de 2 horas supõe crescer na mesma proporção que eles (7,5 s × PETs ÷ 128 por dia simulado). O oceano e o gelo ficam na grade atual. Rodado na Jaci em 01/01/2027: cap de 9,5, 15,2 e 26,9 s com 128, 256 e 512 PETs (3 rodadas cada) e de 49,4 s com 1024 (1 rodada). Conferência local em `tests/scripts/confere-escala-acoplado.bash`.
+Mede o custo do cap da atmosfera com mais PETs, que a estimativa da janela de 2 horas supõe crescer na mesma proporção que eles (7,5 s × PETs ÷ 128 por dia simulado). O oceano e o gelo ficam na grade atual. Rodado na Jaci em 01/01/2027: cap de 9,5, 15,2 e 26,9 s com 128, 256 e 512 PETs (3 rodadas cada) e de 49,5 s com 1024 (3 rodadas, rede no modo `hybrid`). Com a exportação atual, o cap custa de 4,0 a 5,0 s (seção 6.2). Conferência local em `tests/scripts/confere-escala-acoplado.bash`.
 
 ```bash
 # diretórios p0128 a p1024, com rep1 a rep3; a base é um acoplado de 120 km limpo
@@ -120,10 +120,25 @@ FI_CXI_RX_MATCH_MODE=hybrid bash $B/roda-c1-perfil.sh -n 1064 --ppn-atm 128
 python3 $E/extrai_acoplado.py $REF/acoplado-60km $REF/acoplado-60km-hybrid --c0 $REF/escala-60km
 ```
 
-Falta confirmar na Jaci que o modo `hybrid` elimina a falha. Se confirmar, rodadas operacionais com cerca de 1000 PETs ou mais precisarão da variável no `run_esmApp.jaci`, que este benchmark não altera.
+Com o modo `hybrid`, as seis rodadas de 1024 PETs de 01/01/2027 terminaram sem a falha. Como ela é intermitente, isso não prova que nunca volte. Rodadas operacionais com cerca de 1000 PETs ou mais precisam da variável no `run_esmApp.jaci`, que este benchmark não altera.
 
 ### 6.2 Exportação com envio só das caixas com células
 
-Os tempos do cap acima são os da exportação em que cada PET enviava ao PET 0 a grade de 360 × 180 inteira, duas vezes por campo. Agora cada PET envia só as caixas que têm células suas (`ordered_sum_to_root`, `src/caps/atmos/mpas_cell_binning.F90`), e o PET 0 as soma na mesma ordem de PETs. Os resultados devem ser idênticos bit a bit, com o mesmo número de PETs. Falta validar e medir na Jaci.
+Na exportação anterior, cada PET enviava ao PET 0 a grade de 360 × 180 inteira, duas vezes por campo. Agora envia só as caixas que têm células suas (`ordered_sum_to_root`, `src/caps/atmos/mpas_cell_binning.F90`), e o PET 0 as soma na mesma ordem de PETs.
 
-Para medir, prepare outro destino com o mesmo comando da seção 6 (`--dest $REF/acoplado-60km-export`) e extraia os dois diretórios separadamente. Não passe os dois ao mesmo `extrai_acoplado.py`: as rodadas novas substituiriam as antigas na tabela.
+Validação na Jaci (01/01/2027): PASS, 73 arquivos iguais e nenhum diferente, a 120 km com 164 PETs (job 937935, contra a `BENCH164-REF`) e a 60 km com 512 + 36 + 4 PETs (job 937937, contra a `ACOP60-P0512`, criada com a versão anterior).
+
+Tempos a 60 km, em segundos por dia simulado, antes → agora, média de três rodadas de cada:
+
+| PETs da atmosfera | Exportação | Importação | Cap | Run da atmosfera | Total | C1 − C0 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 5,8 → 0,3 | 1,7 → 1,7 | 9,5 → 4,0 | 518,9 → 513,6 | 554,9 → 550,0 | 37,5 → 32,6 |
+| 256 | 11,5 → 0,4 | 1,8 → 1,8 | 15,2 → 4,2 | 262,5 → 251,6 | 299,3 → 287,7 | 44,7 → 33,2 |
+| 512 | 22,7 → 0,4 | 2,3 → 2,0 | 26,9 → 4,3 | 148,0 → 125,6 | 186,4 → 162,0 | 59,2 → 34,8 |
+| 1024 | 44,6 → 0,4 | 2,9 → 2,6 | 49,5 → 5,0 | 112,5 → 67,3 | 152,9 → 111,6 | 84,7 → 43,3 |
+
+- **O cap quase não cresce mais com os PETs.** A reta passa de 3,8 + 5,72 × (PETs ÷ 128) para 3,8 + 0,14 × (PETs ÷ 128). Com 1024 PETs, ele cai de 44 % para 7 % do Run da atmosfera.
+- **Com 1024 PETs, o oceano passa a ser o mais lento** (74,4 s em 36 PETs, contra 67,3 s da atmosfera). O total e C1 − C0 desse ponto incluem a espera por ele.
+- **A importação é agora a maior das duas etapas de troca** (1,7 a 2,6 s).
+
+As rodadas novas estão em `$REF/acoplado-60km-export`. Extraia os dois destinos separadamente: no mesmo `extrai_acoplado.py`, as rodadas novas substituiriam as antigas na tabela.
