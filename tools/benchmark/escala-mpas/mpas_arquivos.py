@@ -22,6 +22,7 @@ module load PrgEnv-gnu craype-x86-turin cray-hdf5-parallel/1.14.3.3 \\
 
 
 def morre(msg: str) -> None:
+    sys.stdout.flush()   # com "2>&1 | tee", o erro sairia antes do resto
     print(f"\nERRO: {msg}", file=sys.stderr)
     sys.exit(1)
 

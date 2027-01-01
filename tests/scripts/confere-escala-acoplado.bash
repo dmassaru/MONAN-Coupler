@@ -56,7 +56,20 @@ echo velha > "${B}/x1.40962.graph.info"
 for p in 128 256 512 1024; do echo velha > "${B}/x1.40962.graph.info.part.${p}"; done
 echo 'netcdf x { dimensions: nx = 360 ; ny = 310 ; }' | ncgen -o "${B}/INPUT/ocean_hgrid.nc"
 echo original > "${B}/MOM_IC.nc"
-printf 'LAYOUT = 0, 0\nIO_LAYOUT = 1, 1\n' > "${B}/MOM_input"; touch "${B}/SIS_input" "${B}/input.nml"
+# Bytes que não são UTF-8 antes do LAYOUT, como nos arquivos da Jaci.
+printf '!#precisa trocar por LAYOUT = 0,0 ou divis\343o\nLAYOUT = 0, 0\nIO_LAYOUT = 1, 1\n' > "${B}/MOM_input"; printf '! divis\343o\nLAYOUT = 0, 0\n' > "${B}/SIS_input"; touch "${B}/SIS_override"
+echo 'LAYOUT = 2, 2' > "${B}/SIS_layout"
+echo 'LAYOUT = 2, 2' > "${B}/MOM_layout"    # sobra, como na Jaci: o input.nml não a cita
+echo '!LAYOUT = 3, 3' > "${B}/MOM_override"
+cat > "${B}/input.nml" << 'NML'
+&MOM_input_nml
+    output_directory = './',
+    parameter_filename = 'MOM_input',
+                         'MOM_override' /   ! MOM_layout não entra
+&SIS_input_nml
+    parameter_filename = 'SIS_input',
+                         'SIS_override' /
+NML
 touch "${B}/log.atmosphere.0000.d0001.out" "${B}"/stream_list.atmosphere.{output,diagnostics,surface} \
       "${B}"/{RRTMG_SW_DATA,RRTMG_LW_DATA,CAM_ABS_DATA,CAM_AEROPT_DATA}.DBL \
       "${B}"/{LANDUSE,VEGPARM,SOILPARM,GENPARM}.TBL
@@ -96,6 +109,7 @@ prep() { python3 "${E}/prepara_acoplado.py" --base "${BASE:-${B}}" --init "${G}/
 find "${B}" -type f -exec sha256sum {} + | sort > "${T}/antes"
 A="${T}/acoplado"
 passa "monta 128, 256, 512 e 1024 PETs" prep --dest "${A}"
+cp "${T}/saida" "${T}/saida.prep"
 passa "não altera a base" bash -c "find '${B}' -type f -exec sha256sum {} + | sort | cmp - '${T}/antes'"
 D="${A}/p0512/rep2"
 malha() {
@@ -120,8 +134,16 @@ recusa "recusa 512 + 32 + 4 = 548 PETs" "548 PETs não dividem" prep --dest "${T
 passa "nada foi criado na recusa" test ! -e "${T}/r1"
 passa "aceita 128 + 32 + 4 = 164 PETs" prep --dest "${T}/a2" --pets 128 --ocn 32 --reps 1
 recusa "recusa destino que já existe" "já existe" prep --dest "${A}"
-cp -a "${B}" "${T}/b2"; echo 'LAYOUT = 8, 4' > "${T}/b2/MOM_layout"
-BASE="${T}/b2" recusa "recusa LAYOUT fixo do MOM6 incompatível" "MOM_layout: LAYOUT = 8, 4" prep --dest "${T}/r2"
+passa "aceita MOM_layout que o input.nml não cita" grep -q 'MOM: lê MOM_input, MOM_override; divisão automática' "${T}/saida.prep"
+cp -a "${B}" "${T}/b2"; sed -i "s/'MOM_input',/'MOM_input', 'MOM_layout',/" "${T}/b2/input.nml"
+BASE="${T}/b2" recusa "recusa LAYOUT incompatível em arquivo lido" "MOM_layout: LAYOUT = 2, 2" prep --dest "${T}/r2"
+printf '! \343\nLAYOUT = 8, 4\n' > "${T}/b3.txt"; cp -a "${B}" "${T}/b3"; cp "${T}/b3.txt" "${T}/b3/MOM_input"
+BASE="${T}/b3" recusa "acha LAYOUT depois de byte que não é UTF-8" "MOM_input: LAYOUT = 8, 4" prep --dest "${T}/r5"
+echo '#override LAYOUT = 6, 6' >> "${T}/b2/MOM_override"
+BASE="${T}/b2" passa "#override compatível vale mais" prep --dest "${T}/a5" --pets 128 --reps 1
+echo '#override MASKTABLE = "mask_table.2.6x6"' >> "${T}/b2/MOM_override"; touch "${T}/b2/INPUT/mask_table.2.6x6"
+BASE="${T}/b2" recusa "recusa MASKTABLE em uso" "MASKTABLE = mask_table.2.6x6" prep --dest "${T}/r4"
+sed -i '/override/d' "${T}/b2/MOM_override"; cp "${B}/input.nml" "${T}/b2/"
 sed -i "s/^\( *dt_coupling *= *\)3600/\1400/" "${T}/b2/nuopc.input"
 BASE="${T}/b2" recusa "recusa dt_coupling que não é múltiplo do passo" "não é múltiplo do passo" prep --dest "${T}/r3"
 

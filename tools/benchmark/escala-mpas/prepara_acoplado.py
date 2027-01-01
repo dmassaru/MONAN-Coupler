@@ -110,16 +110,60 @@ def grade_oceano(base: Path, nuopc: str) -> Tuple[int, int]:
     return dims["nx"] // 2, dims["ny"] // 2
 
 
+def arquivos_de_parametros(base: Path, modelo: str) -> List[Path]:
+    """Os arquivos que o MOM6 (ou o SIS2) lê: parameter_filename do input.nml.
+    Um MOM_layout fora dessa lista não tem efeito, e pode ser só uma sobra."""
+    nml = base / "input.nml"
+    if not nml.is_file():
+        morre(f"{nml} não existe")
+    texto = re.sub(r"!.*", "", nml.read_text(errors="replace"))
+    # Até o próximo grupo: a barra final pode estar na linha do último nome.
+    m = re.search(rf"&{modelo}_input_nml\b([^&]*)", texto, re.I)
+    v = re.search(r"parameter_filename\s*=\s*((?:['\"][^'\"]*['\"][\s,]*)+)", m.group(1), re.I) if m else None
+    nomes = [n.strip() for n in re.findall(r"['\"]([^'\"]*)['\"]", v.group(1))] if v else []
+    nomes = [n for n in nomes if n]
+    if not nomes:
+        morre(f"input.nml: parameter_filename ausente em &{modelo}_input_nml")
+    for n in nomes:
+        if not (base / n).is_file():
+            morre(f"input.nml: o {modelo} lê {n}, que não existe na base")
+    return [base / n for n in nomes]
+
+
+def valores_efetivos(arquivos: List[Path], chave: str) -> List[Tuple[str, str]]:
+    """(arquivo, valor) das definições que valem: as #override, se houver;
+    senão, as demais. Linhas comentadas não contam."""
+    comuns, trocas = [], []
+    for arq in arquivos:
+        for over, valor in re.findall(rf"^[ \t]*(#override[ \t]+)?{chave}[ \t]*=[ \t]*([^!\n]*)",
+                                      arq.read_text(errors="replace"), re.M):
+            (trocas if over else comuns).append((arq.name, valor.strip()))
+    return trocas or comuns
+
+
 def confere_layout(base: Path, contagem: Dict[str, int]) -> None:
-    """LAYOUT fixo nos arquivos de parâmetros tem de casar com os PETs."""
+    """LAYOUT e MASKTABLE que o oceano e o gelo usam têm de servir aos PETs."""
+    def par(valor: str) -> Tuple[int, int]:
+        n = [int(x) for x in re.findall(r"\d+", valor)]
+        return (n[0], n[1]) if len(n) == 2 else (0, 0)
+
     for modelo, pets in contagem.items():
-        for arq in sorted(base.glob(f"{modelo}_*")):
-            if not arq.is_file() or arq.suffix in (".nc", ".log") or "parameter_doc" in arq.name:
-                continue
-            for a, b in re.findall(r"^\s*(?:#override\s+)?LAYOUT\s*=\s*(\d+)\s*,\s*(\d+)",
-                                   arq.read_text(errors="replace"), re.M):
-                if int(a) * int(b) not in (0, pets):
-                    morre(f"{arq.name}: LAYOUT = {a}, {b} não serve para {pets} PETs do {modelo}")
+        arquivos = arquivos_de_parametros(base, modelo)
+        fixo = False
+        for nome, valor in valores_efetivos(arquivos, "LAYOUT"):
+            a, b = par(valor)
+            if a * b not in (0, pets):
+                morre(f"{nome}: LAYOUT = {a}, {b} não serve para {pets} PETs do {modelo}")
+            fixo = fixo or a * b > 0
+        for nome, valor in valores_efetivos(arquivos, "MASKTABLE"):
+            tabela = valor.strip("'\" ")
+            if tabela and (base / "INPUT" / tabela).is_file():
+                morre(f"{nome}: MASKTABLE = {tabela} vale só para outro número de PETs do {modelo}")
+        for nome, valor in valores_efetivos(arquivos, "IO_LAYOUT"):
+            if max(par(valor)) > 1:
+                aviso(f"{nome}: IO_LAYOUT = {valor} tem de dividir a decomposição de {pets} PETs do {modelo}")
+        ok(f"{modelo}: lê {', '.join(f.name for f in arquivos)}; divisão "
+           f"{'fixa' if fixo else 'automática'} para {pets} PETs")
 
 
 # ---------------------------------------------------------------------------
