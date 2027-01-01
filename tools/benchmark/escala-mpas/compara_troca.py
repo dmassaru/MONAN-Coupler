@@ -10,6 +10,14 @@ grau). Pontos sem dado numa das rodadas ficam fora das duas. A diferença entre
 as rodadas inclui a variabilidade do tempo, que cresce ao longo do dia: por
 isso o primeiro horário sai numa tabela à parte.
 
+Um horário em que um campo não tem nenhum dado fica fora da média dele. É o caso
+do primeiro monan2_import: a atmosfera importa antes de o mediador exportar pela
+primeira vez, a máscara (Sx_omask) ainda é zero e o arquivo sai todo como terra.
+Esse arquivo é pulado. A coluna "horarios" traz quantos entraram na média.
+
+O mom6_import é gravado na grade de troca, antes da rota atm2ocn: não mostra o
+que chega a cada célula do oceano (ver mede_rota_oceano.py).
+
 Uso: module load cray-python
      python3 compara_troca.py DIR_REFERENCIA DIR_TESTE
 
@@ -18,7 +26,7 @@ INPE / CGCT / DIMNT, GT Acoplamento de Modelos
 import argparse
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import numpy as np
 from scipy.io import netcdf_file
@@ -63,22 +71,33 @@ def estatisticas(ref: np.ndarray, teste: np.ndarray, lat: np.ndarray) -> np.ndar
                      np.sqrt((peso * (a - ma) ** 2).sum())])
 
 
-def compara(ref: Path, teste: Path, nomes: List[str]) -> Dict[str, np.ndarray]:
-    """Média, nos arquivos dados, das estatísticas de cada campo."""
-    soma: Dict[str, List[np.ndarray]] = {}
+def so_terra(campos: Dict[str, np.ndarray]) -> bool:
+    """Arquivo gravado antes de a máscara do oceano chegar."""
+    return "Sx_omask" in campos and not np.nanmax(campos["Sx_omask"]) > 0
+
+
+def compara(ref: Path, teste: Path, nomes: List[str]) -> Tuple[List[str], Dict[str, np.ndarray]]:
+    """Arquivos usados e, por campo, uma linha de estatísticas por arquivo."""
+    usados: List[str] = []
+    linhas: Dict[str, List[np.ndarray]] = {}
     for nome in nomes:
         a, b = le_campos(ref / nome), le_campos(teste / nome)
+        if so_terra(a) or so_terra(b):
+            continue
+        usados.append(nome)
         for campo in sorted((a.keys() & b.keys()) - {"lat"}):
-            soma.setdefault(campo, []).append(estatisticas(a[campo], b[campo], a["lat"]))
-    return {campo: np.mean(linhas, axis=0) for campo, linhas in soma.items()}
+            linhas.setdefault(campo, []).append(estatisticas(a[campo], b[campo], a["lat"]))
+    return usados, {campo: np.array(v) for campo, v in linhas.items()}
 
 
 def tabela(titulo: str, dados: Dict[str, np.ndarray]) -> None:
     print(f"\n### {titulo}\n")
-    print("| campo | " + " | ".join(COLUNAS) + " |")
-    print("| --- |" + " ---: |" * len(COLUNAS))
-    for campo, valores in dados.items():
-        print(f"| {campo} | " + " | ".join(f"{v:.5g}" for v in valores) + " |")
+    print("| campo | " + " | ".join(COLUNAS) + " | horarios |")
+    print("| --- |" + " ---: |" * (len(COLUNAS) + 1))
+    for campo, linhas in dados.items():
+        bons = linhas[np.isfinite(linhas).all(axis=1)]
+        valores = bons.mean(axis=0) if len(bons) else np.full(len(COLUNAS), np.nan)
+        print(f"| {campo} | " + " | ".join(f"{v:.5g}" for v in valores) + f" | {len(bons)} |")
 
 
 def main() -> None:
@@ -96,9 +115,15 @@ def main() -> None:
             print(f"AVISO: nenhum {prefixo}_*.nc em comum", file=sys.stderr)
             continue
         achou = True
-        tabela(f"{prefixo}: primeiro horário ({Path(nomes[0]).name})",
-               compara(a.referencia, a.teste, nomes[:1]))
-        tabela(f"{prefixo}: média dos {len(nomes)} horários", compara(a.referencia, a.teste, nomes))
+        usados, dados = compara(a.referencia, a.teste, nomes)
+        pulados = [Path(n).name for n in nomes if n not in usados]
+        if pulados:
+            print(f"\nSem dado do oceano, fora da comparação: {', '.join(pulados)}")
+        if not usados:
+            continue
+        tabela(f"{prefixo}: primeiro horário ({Path(usados[0]).name})",
+               {campo: linhas[:1] for campo, linhas in dados.items()})
+        tabela(f"{prefixo}: média dos {len(usados)} horários", dados)
     if not achou:
         sys.exit("ERRO: nada a comparar")
 

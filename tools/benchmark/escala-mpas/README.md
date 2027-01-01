@@ -62,6 +62,7 @@ Sem `x1.163842.static.nc`, a etapa `static` do `gera_init_malha.py` o cria a par
 | `extrai_escala.py` | aceleração, eficiência, comparação com a hipótese e janela de 2 horas refeita |
 | `prepara_acoplado.py`, `extrai_acoplado.py` | o mesmo para o sistema acoplado (seção 6); `--troca` muda a grade de troca |
 | `compara_troca.py` | compara os campos de duas rodadas com grades de troca diferentes (seção 6.3) |
+| `mede_rota_oceano.py` | mede, nos diagnósticos já gravados, o que a rota `atm2ocn` perde por usar um só ponto por célula do oceano (seção 6.3) |
 | `mpas_arquivos.py` | leitura e edição de namelist, streams e cabeçalho NetCDF |
 | `../custo-base/roda-c0-mpas.sh` | submete e espera; a opção `--ppn` (padrão 128) define os ranks por nó |
 
@@ -147,7 +148,14 @@ As rodadas novas estão em `$REF/acoplado-60km-export`. Extraia os dois destinos
 
 ### 6.3 Grade de troca de 0,5°
 
-A 60 km, cada caixa de 1° faz a média de cerca de 2,5 células. Com `exchange_res_deg = 0.5` (`&nuopc_atm`), a grade de troca passa a 720 × 360. **Ainda não rodado na Jaci.**
+A 60 km, cada caixa de 1° faz a média de cerca de 2,5 células. Com `exchange_res_deg = 0.5` (`&nuopc_atm`), a grade de troca passa a 720 × 360.
+
+Na Jaci (01/01/2027), a validação de 1° deu PASS, com 73 arquivos iguais, a 120 km (job 938082, contra a `BENCH164-REF`) e a 60 km (job 938084, contra a `ACOP60-P0512`). Piloto em 0,5° com 512 + 36 + 4 PETs, **uma rodada** (job 938087), contra a média de três em 1°; segundos por dia simulado:
+
+| Grade | Cap | Importação | Exportação | Mediador | Transferência | Inicialização | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1° | 4,3 | 2,0 | 0,4 | 3,0 | 0,22 | 33,4 | 162,0 |
+| 0,5° | 8,4 | 3,3 | 3,1 | 8,4 | 0,42 | 36,2 | 174,0 |
 
 Preenchimento das caixas sem célula, medido fora da Jaci com uma malha icosaédrica de 163 842 pontos e um campo analítico (RMS do erro nas caixas vazias, na unidade do campo, cuja amplitude é de cerca de 25):
 
@@ -169,6 +177,6 @@ python3 $E/compara_troca.py $REF/acoplado-60km-export/p0512/rep1/C1 $REF/acoplad
 
 Três cuidados na leitura dos resultados:
 
-- **Fluxos para o oceano.** A rota `atm2ocn` leva a cada célula do oceano o valor de um só ponto da grade de troca (vizinho mais próximo). Com o oceano atual, de 180 × 155 pontos, uma célula cobre em média cerca de 2 caixas de 1° e 9 de 0,5°: a grade mais fina aumenta a parte descartada. `regrid_methods(1) = 'conserve,nearest_stod'` para essa rota, em `&nuopc_regrid`, testa a média conservativa sem recompilar.
+- **Fluxos para o oceano.** A rota `atm2ocn` leva a cada célula do oceano o valor de um só ponto da grade de troca (vizinho mais próximo). Com o oceano atual, de 180 × 155 pontos, uma célula cobre em média cerca de 2 caixas de 1° e 9 de 0,5°: a grade mais fina aumenta a parte descartada. `regrid_methods(1) = 'conserve,nearest_stod'` para essa rota, em `&nuopc_regrid`, testa a média conservativa sem recompilar. O `mom6_import` é gravado antes dessa rota e não mostra a perda; o `mede_rota_oceano.py` a calcula a partir dele e do `ocean_hgrid.nc`. A rota também leva So_t, Sx_tsfc, a máscara e a rugosidade à atmosfera: trocar o método muda os dois sentidos.
 - **Preenchimento por vizinhança no mediador.** As passadas das rotas (`max_iter`) contam caixas, e não graus: em 0,5°, alcançam metade da distância.
 - **Custo.** O mediador reúne os campos em todos os PETs, e o volume fica 4 vezes maior em 0,5°. O tempo do mediador, da transferência e da inicialização deve crescer; quanto, só a rodada dirá.
