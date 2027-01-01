@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""prepara_acoplado.py: diretórios do teste acoplado (C1) com a atmosfera numa
+malha mais fina e o oceano e o gelo na grade atual.
+
+Parte de um experimento acoplado que já roda (malha de 120 km) e monta um
+diretório por número de PETs da atmosfera e por repetição, por exemplo
+DEST/p0512/rep1/C1, com um benchmark.info ao lado, como o
+custo-base/prepara-experimentos.sh, que faz a cópia. Mudam a malha, o passo de
+tempo da atmosfera e a divisão de PETs do nuopc.input. O objetivo é medir o
+custo do cap da atmosfera com mais PETs (extrai_acoplado.py).
+
+Uso (nó de login, módulos do run/setenv-gnu.bash e cray-python):
+  python3 prepara_acoplado.py --base $REF/exp/bench164-base \\
+      --init x1.163842.init.nc --graph x1.163842.graph.info \\
+      --dest $REF/acoplado-60km [--c0 $REF/escala-60km] \\
+      [--pets 128 256 512 1024] [--ocn 36] [--ice 4] [--reps 3] [--dt 300]
+
+Dois cuidados, lidos no código do acoplador:
+  - O cap abre a malha por um nome fixo, x1.40962.init.nc, qualquer que seja a
+    malha (mesh_filename_for_bootstrap, em mpas_atm_setup.F90). Por isso cada
+    C1 tem um link com esse nome que aponta para o init.nc NOVO.
+  - O mediador divide as grades em todos os PETs por cpl_regdecomp
+    (cpl_grids.F90). Um total com um fator primo grande (548 = 4 x 137) não
+    divide a grade do oceano; o script o recusa.
+
+INPE / CGCT / DIMNT, GT Acoplamento de Modelos
+"""
+import argparse
+import math
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import mpas_arquivos as ma
+from mpas_arquivos import aviso, info, morre, ok
+from prepara_escala import configura_malha, particoes
+
+CUSTO_BASE = Path(__file__).resolve().parents[1] / "custo-base"
+NOME_FIXO = "x1.40962.init.nc"     # mpas_atm_setup.F90
+GRADE_TROCA = (360, 180)           # malha de fluxo do cap e do mediador
+# Chaves em que o C0 e o C1 podem diferir: no acoplado, a janela vem do
+# nuopc.input.
+SO_JANELA = {"config_start_time", "config_run_duration", "config_stop_time"}
+
+
+def regdecomp(pets: int, nx: int, ny: int) -> Tuple[int, int]:
+    """Cópia de cpl_regdecomp (src/coupling/cpl_grids.F90): colunas e linhas."""
+    for n in range(max(1, int(math.sqrt(pets))), 0, -1):
+        if pets % n == 0 and n <= ny and pets // n <= nx // 2:
+            return pets // n, n
+    return pets, 1
+
+
+def confere_decomposicao(atm: int, total: int, grade_ocn: Tuple[int, int]) -> None:
+    for nome, pets, (nx, ny) in (("cap da atmosfera", atm, GRADE_TROCA),
+                                 ("atmosfera no mediador", total, GRADE_TROCA),
+                                 ("oceano no mediador", total, grade_ocn)):
+        col, lin = regdecomp(pets, nx, ny)
+        if col > nx // 2 or lin > ny:
+            morre(f"{pets} PETs não dividem a grade {nx} x {ny} ({nome}): ficariam "
+                  f"{col} x {lin} blocos. Mude --ocn ou --ice para o total ter fatores menores")
+
+
+# ---------------------------------------------------------------------------
+# nuopc.input
+# ---------------------------------------------------------------------------
+def _re_grupo(grupo: str):
+    return re.compile(rf"(^[ \t]*&{grupo}\b.*?^[ \t]*(?:/|&end)[ \t]*(?:!.*)?$)", re.M | re.S | re.I)
+
+
+def nuopc_le(texto: str, grupo: str, chave: str) -> str:
+    m = _re_grupo(grupo).search(texto)
+    valor = ma.nml_le(m.group(1), chave) if m else None
+    if valor is None:
+        morre(f"nuopc.input: {chave} ausente em &{grupo}")
+    return valor
+
+
+def nuopc_troca(texto: str, grupo: str, chave: str, valor: str) -> str:
+    m = _re_grupo(grupo).search(texto)
+    if not m:
+        morre(f"nuopc.input: grupo &{grupo} ausente")
+    return texto[:m.start()] + ma.nml_troca(m.group(1), chave, valor) + texto[m.end():]
+
+
+def confere_nuopc(texto: str, dt: int) -> None:
+    if nuopc_le(texto, "nuopc_petlayout", "coupling_mode").lower() != "concurrent":
+        morre("nuopc.input: o teste exige coupling_mode = 'concurrent'")
+    dias = [time.mktime(time.strptime(nuopc_le(texto, "nuopc_driver", c), "%Y-%m-%d"))
+            for c in ("start_date", "stop_date")]
+    if round((dias[1] - dias[0]) / 86400) != 1:
+        morre("nuopc.input: o teste supõe 1 dia entre start_date e stop_date")
+    troca = int(float(nuopc_le(texto, "nuopc_driver", "dt_coupling")))
+    if troca % dt:
+        morre(f"dt_coupling = {troca} s não é múltiplo do passo da atmosfera, {dt} s")
+    ok(f"concorrente, 1 dia, troca a cada {troca} s ({troca // dt} passos da atmosfera)")
+
+
+def grade_oceano(base: Path, nuopc: str) -> Tuple[int, int]:
+    """Pontos T do MOM6: metade do supergrid."""
+    m = _re_grupo("nuopc_ocn").search(nuopc)
+    nome = (ma.nml_le(m.group(1), "mesh_ocn") if m else None) or "INPUT/ocean_hgrid.nc"
+    if not (base / nome).is_file():
+        morre(f"{base / nome} não existe")
+    dims = ma.le_cabecalho(base / nome).dims
+    if "nx" not in dims or "ny" not in dims:
+        morre(f"{nome}: dimensões nx e ny ausentes; não é o supergrid do MOM6")
+    return dims["nx"] // 2, dims["ny"] // 2
+
+
+def confere_layout(base: Path, contagem: Dict[str, int]) -> None:
+    """LAYOUT fixo nos arquivos de parâmetros tem de casar com os PETs."""
+    for modelo, pets in contagem.items():
+        for arq in sorted(base.glob(f"{modelo}_*")):
+            if not arq.is_file() or arq.suffix in (".nc", ".log") or "parameter_doc" in arq.name:
+                continue
+            for a, b in re.findall(r"^\s*(?:#override\s+)?LAYOUT\s*=\s*(\d+)\s*,\s*(\d+)",
+                                   arq.read_text(errors="replace"), re.M):
+                if int(a) * int(b) not in (0, pets):
+                    morre(f"{arq.name}: LAYOUT = {a}, {b} não serve para {pets} PETs do {modelo}")
+
+
+# ---------------------------------------------------------------------------
+# Comparação com o C0 da mesma malha
+# ---------------------------------------------------------------------------
+def _sem_caminho(v) -> str:
+    return str(v).strip("'\" ").lower()
+
+
+def compara_com_c0(c0: Path, nml: str, streams: str) -> None:
+    """C1 - C0 só isola o acoplamento se a física e as saídas forem iguais."""
+    achados = sorted(c0.glob("p*/rep*/namelist.atmosphere"))
+    if not achados:
+        morre(f"{c0} não tem p*/rep*/namelist.atmosphere")
+    d = achados[0].parent
+    outro = achados[0].read_text()
+    chaves = (set(ma.nml_chaves(nml)) | set(ma.nml_chaves(outro))) - SO_JANELA
+    difere = [f"{c} ({ma.nml_le(outro, c)} no C0, {ma.nml_le(nml, c)} aqui)" for c in sorted(chaves)
+              if _sem_caminho(ma.nml_le(nml, c)) != _sem_caminho(ma.nml_le(outro, c))]
+    s1 = {s["name"]: s for s in ma.streams_le(streams)}
+    s0 = {s["name"]: s for s in ma.streams_le((d / "streams.atmosphere").read_text())}
+    difere += [f'stream "{n}"' for n in sorted(set(s0) | set(s1)) if s0.get(n) != s1.get(n)]
+    if difere:
+        aviso("diferente do C0 da mesma malha, e por isso C1 - C0 não isola o acoplamento: "
+              + "; ".join(difere))
+    else:
+        ok(f"física e saídas iguais às do C0 ({d.parent.name}/{d.name})")
+
+
+# ---------------------------------------------------------------------------
+def monta(a, cfg, nuopc: str, entradas: Path, atm: int, d: Path) -> None:
+    """Um experimento: a cópia do prepara-experimentos.sh, com a malha trocada."""
+    r = subprocess.run(["bash", str(CUSTO_BASE / "prepara-experimentos.sh"), "--base", str(a.base),
+                        "--dest", str(d), "--sem-c0"], stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, universal_newlines=True)
+    if r.returncode != 0:
+        morre(f"prepara-experimentos.sh falhou em {d}:\n{r.stdout}")
+    c1 = d / "C1"
+    # Nada da malha antiga pode sobrar: o run_esmApp.jaci aceita o primeiro
+    # x1.*.graph.info.part.N que achar.
+    for f in c1.glob("x1.*"):
+        f.unlink()
+    ma.liga(a.init, c1 / a.init.name)
+    if a.init.name != NOME_FIXO:
+        ma.liga(a.init, c1 / NOME_FIXO)
+    parte = f"{cfg.malha}.graph.info.part.{atm}"
+    ma.liga(entradas / parte, c1 / parte)
+    (c1 / "namelist.atmosphere").write_text(cfg.namelist)
+    (c1 / "streams.atmosphere").write_text(cfg.streams)
+    pets = {"atm_pet_count": atm, "ocn_pet_count": a.ocn, "ice_pet_count": a.ice}
+    for chave, n in pets.items():
+        nuopc = nuopc_troca(nuopc, "nuopc_petlayout", chave, str(n))
+    (c1 / "nuopc.input").write_text(nuopc)
+
+    novos = {**pets, "npes_c0": atm, "npes_c1": sum(pets.values()), "config_dt": f"{a.dt}.0"}
+    info_txt = (d / "benchmark.info").read_text()
+    for chave, valor in novos.items():
+        info_txt, n = re.subn(rf"^{chave}=.*$", f"{chave}={valor}", info_txt, flags=re.M)
+        if n != 1:
+            morre(f"benchmark.info: {chave} aparece {n} vezes")
+    (d / "benchmark.info").write_text(info_txt + f"malha={cfg.malha}\ncelulas={cfg.celulas}\n")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base", type=Path, required=True, help="experimento acoplado limpo, que já roda")
+    p.add_argument("--init", type=Path, required=True)
+    p.add_argument("--graph", type=Path, required=True)
+    p.add_argument("--dest", type=Path, required=True)
+    p.add_argument("--c0", type=Path, help="rodadas do prepara_escala.py, para comparar a configuração")
+    p.add_argument("--pets", type=int, nargs="+", default=[128, 256, 512, 1024], help="PETs da atmosfera")
+    p.add_argument("--ocn", type=int, default=36)
+    p.add_argument("--ice", type=int, default=4)
+    p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--dt", type=int, default=300, help="config_dt [s]")
+    p.add_argument("--dx", type=int, default=60000, help="config_len_disp [m], se a base o define")
+    a = p.parse_args()
+    for f in (a.base, a.init, a.graph, *([a.c0] if a.c0 else [])):
+        if not f.exists():
+            morre(f"{f} não existe")
+    if a.dest.exists():
+        morre(f"{a.dest} já existe; use outro --dest")
+    if 86400 % a.dt:
+        morre("--dt tem de dividir 86400 s")
+
+    print("\n== Conferência das entradas ==")
+    cfg = configura_malha(a)
+    nuopc = (a.base / "nuopc.input").read_text()
+    confere_nuopc(nuopc, a.dt)
+    if a.c0:
+        compara_com_c0(a.c0, cfg.namelist, cfg.streams)
+
+    print("\n== Divisão de PETs ==")
+    grade = grade_oceano(a.base, nuopc)
+    confere_layout(a.base, {"MOM": a.ocn, "SIS": a.ice})
+    for atm in a.pets:
+        total = atm + a.ocn + a.ice
+        confere_decomposicao(atm, total, grade)
+        ok(f"{atm} + {a.ocn} + {a.ice} = {total}: a grade do oceano ({grade[0]} x {grade[1]}) "
+           "fica em {} x {} blocos no mediador".format(*regdecomp(total, *grade)))
+
+    print("\n== Partições ==")
+    a.dest.mkdir(parents=True)
+    dest = a.dest.resolve()
+    entradas = dest / "entradas"
+    entradas.mkdir()
+    particoes(a, cfg.malha, entradas)
+
+    print("\n== Diretórios ==")
+    for atm in a.pets:
+        for r in range(1, a.reps + 1):
+            monta(a, cfg, nuopc, entradas, atm, dest / f"p{atm:04d}" / f"rep{r}")
+        ok(f"p{atm:04d}: {a.reps} repetição(ões), {cfg.celulas / atm:.0f} células por PET")
+    info(f"{NOME_FIXO} em cada C1 é um link para {a.init.name}: o cap abre a malha por esse nome")
+
+    (dest / "acoplado.info").write_text(
+        f"# Gerado por prepara_acoplado.py em {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"base={a.base.resolve()}\ninit={a.init.resolve()}\nmalha={cfg.malha}\n"
+        f"celulas={cfg.celulas}\nconfig_dt={a.dt}\npassos={86400 // a.dt}\n"
+        f"ocn={a.ocn}\nice={a.ice}\n")
+    piloto: List[int] = [q for q in a.pets if q == 512] or a.pets[-1:]
+    print(f"\nPiloto:\n   cd {dest}/p{piloto[0]:04d}/rep1/C1\n"
+          f"   bash {CUSTO_BASE}/roda-c1-perfil.sh -n {piloto[0] + a.ocn + a.ice} --ppn-atm 128")
+
+
+if __name__ == "__main__":
+    main()

@@ -72,3 +72,30 @@ Sem `x1.163842.static.nc`, a etapa `static` do `gera_init_malha.py` o cria a par
 | E3 | um `static.nc` em precisão simples, como o distribuído pelo NCAR, serve ao executável em precisão dupla e tem os campos de que o MONAN-A precisa | etapa `confere`: nenhuma variável ausente |
 | E4 | o passo de 300 s é estável | piloto termina, com 288 passos |
 | E5 | 128 ranks por nó, como no C0 de 120 km | `#PBS -l select` do `c0-mpas.pbs` |
+
+## 6. Sistema acoplado (C1) com a atmosfera a 60 km
+
+Mede o custo do cap da atmosfera com mais PETs, que a estimativa da janela de 2 horas supõe crescer na mesma proporção que eles (7,5 s × PETs ÷ 128 por dia simulado). O oceano e o gelo ficam na grade atual. **Ainda não rodado na Jaci**; os scripts foram testados com arquivos fictícios (`tests/scripts/confere-escala-acoplado.bash`).
+
+```bash
+# diretórios p0128 a p1024, com rep1 a rep3; a base é um acoplado de 120 km limpo
+python3 $E/prepara_acoplado.py --base $REF/exp/bench164-base \
+    --init $REF/malha-60km/ic/x1.163842.init.nc --graph $REF/malha-60km/x1.163842.graph.info \
+    --c0 $REF/escala-60km --dest $REF/acoplado-60km
+
+# piloto: 512 + 36 + 4 PETs, com os mesmos 128 ranks por nó do C0
+cd $REF/acoplado-60km/p0512/rep1/C1 && bash $B/roda-c1-perfil.sh -n 552 --ppn-atm 128
+
+# tabelas: acoplado.md e acoplado.json
+python3 $E/extrai_acoplado.py $REF/acoplado-60km --c0 $REF/escala-60km
+```
+
+Três pontos do acoplador condicionam o preparo:
+
+| Ponto | Consequência |
+| --- | --- |
+| `mesh_filename_for_bootstrap` (`src/caps/atmos/mpas_atm_setup.F90`) procura `config_input_name`, que não existe no namelist do MONAN-A, e abre sempre `x1.40962.init.nc` | cada C1 tem um link com esse nome para o `init.nc` de 60 km. Não use esse link em outro experimento |
+| `cpl_regdecomp` (`src/coupling/cpl_grids.F90`) divide as grades do mediador por todos os PETs | o total precisa de fatores pequenos. 512 + 32 + 4 = 548 = 4 × 137 não serve; com 36 + 4, os quatro totais (168, 296, 552 e 1064) servem. O script recusa os que não servem |
+| `run_esmApp.jaci` põe até 256 ranks por nó | `--ppn-atm 128` repete a ocupação do C0 |
+
+O cap é o Run da atmosfera no PET 0 menos o trabalho do MPAS na mesma rodada. Por isso, não inclui a espera pelo oceano, que entra só no tempo total.
