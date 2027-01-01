@@ -219,5 +219,5 @@ A rota também leva So_t, Sx_tsfc, a máscara, a rugosidade e os fluxos do gelo:
 ```bash
 python3 $E/prepara_acoplado.py ... --pets 512 --troca 0.5 --conservativo --dest DEST
 # conferência de uma mudança que não deve alterar resultados, no diretório C1 da rodada:
-bash $D/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $REF/baseline
+bash $COUPLER_ROOT/tools/dev/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $REF/baseline
 ```
