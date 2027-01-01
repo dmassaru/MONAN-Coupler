@@ -24,9 +24,12 @@ from typing import Tuple
 import mpas_arquivos as ma
 from mpas_arquivos import aviso, morre, ok
 
-CAMPOS = ("TT", "UU", "VV", "RH", "GHT", "PSFC", "PMSL", "SKINTEMP", "SOILHGT", "LANDSEA",
+CAMPOS = ("TT", "UU", "VV", "RH", "PSFC", "PMSL", "SKINTEMP", "SOILHGT", "LANDSEA",
           "ST000010", "ST010040", "ST040100", "ST100200",
           "SM000010", "SM010040", "SM040100", "SM100200")
+# A Vtable.GFS grava a altura geopotencial como HGT; o init_atmosphere_model a
+# converte em GHT na leitura (mpas_init_atm_read_met.F). Os dois nomes servem.
+ALTURA = ("GHT", "HGT")
 SEM_ERRO_FATAL = ("SEAICE", "SNOW", "SNOWH")
 
 
@@ -63,6 +66,8 @@ def confere(arq: Path, ref: ma.Cabecalho, data: str) -> None:
         morre(f"{arq.name}: datas {sorted(datas)}, esperada {data[:13]}")
     nomes = {c.nome for c in campos}
     faltam = [c for c in CAMPOS if c not in nomes]
+    if not nomes & set(ALTURA):
+        faltam.append(" ou ".join(ALTURA))
     if faltam:
         morre(f"{arq.name}: campos ausentes: {', '.join(faltam)}")
     poucos = [c for c in SEM_ERRO_FATAL if c not in nomes]

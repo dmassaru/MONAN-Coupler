@@ -78,9 +78,14 @@ NML
 cat > "${B}/streams.atmosphere" << 'XML'
 <streams>
 <immutable_stream name="input" type="input" filename_template="x1.642.init.nc" input_interval="initial_only" />
-<stream name="diagnostics" type="output" filename_template="MONAN_DIAG_$Y.nc" output_interval="3:00:00" >
+<stream name="diagnostics" type="output" filename_template="MONAN_DIAG_G_MOD_GFS_2026032900_$Y$M$D$h.$m.$s.x642L55.nc" output_interval="3:00:00" >
     <file name="stream_list.atmosphere.output"/>
 </stream>
+<immutable_stream name="iau" type="input" filename_template="x1.642.AmB.$Y-$M-$D_$h.$m.$s.nc" input_interval="initial_only" />
+<immutable_stream name="lbc_in" type="input" filename_template="lbc.$Y-$M-$D_$h.$m.$s.nc" input_interval="3:00:00" />
+<immutable_stream name="da_state" type="input;output" filename_template="mpasout.$Y.nc" input_interval="initial_only" output_interval="0_06:00:00" />
+<immutable_stream name="ugwp_oro_data_in" type="input" filename_template="x1.642.ugwp_oro_data.nc" input_interval="initial_only" />
+<immutable_stream name="ugwp_ngw_in" type="input" filename_template="ugwp_limb_tau.nc" input_interval="initial_only" />
 <stream name="surface" type="input" filename_template="x1.642.sfc_update.nc" input_interval="none" >
 </stream>
 </streams>
@@ -162,7 +167,9 @@ assert open("GRIBFILE.AAA", "rb").read(4) == b"GRIB"; open("Vtable").close()
 r = lambda b: struct.pack(">i", len(b)) + b + struct.pack(">i", len(b))
 sup = "PSFC PMSL SKINTEMP SOILHGT LANDSEA SEAICE SNOW SNOWH ST000010 ST010040 ST040100 ST100200 SM000010 SM010040 SM040100 SM100200".split()
 campos = [(c, v) for v in (200100., 100000., 50000.) for c in ("TT", "UU", "VV", "RH")]
-campos += [("GHT", v) for v in (100000., 50000.)] + [(c, 200100.) for c in sup]
+import os
+altura = os.environ.get("ALTURA_FALSA", "HGT")   # nome gravado pela Vtable.GFS
+campos += [(altura, v) for v in (100000., 50000.)] + [(c, 200100.) for c in sup]
 with open(f"{prefixo}:{data[:13]}", "wb") as f:
     for c, v in campos:
         t = lambda s, k: s.encode().ljust(k)
@@ -180,6 +187,10 @@ passa "gera FILE:2026-03-29_00 (prefixo da referência)" gfs gera --grib "${T}/b
 passa "confere o arquivo gerado" gfs confere --arquivo "${T}/met/FILE:2026-03-29_00"
 cp "${T}/saida" "${T}/saida.gfs"
 passa "avisa config_nfglevels menor que os níveis" grep -q 'usará 3' "${T}/saida.gfs"
+passa "aceita a altura como GHT" env ALTURA_FALSA=GHT python3 "${E}/gera_gfs_wps.py" gera \
+      --ref-init "${B}/x1.642.init.nc" --grib "${T}/bom.grib2" --wps "${W}" --dest "${T}/mg"
+recusa "recusa arquivo sem altura" "GHT ou HGT" env ALTURA_FALSA=XXX python3 "${E}/gera_gfs_wps.py" gera \
+       --ref-init "${B}/x1.642.init.nc" --grib "${T}/bom.grib2" --wps "${W}" --dest "${T}/mx"
 recusa "recusa GRIB de outra data" "2026-03-30" gfs gera --grib "${T}/dia.grib2" --wps "${W}" --dest "${T}/m2"
 recusa "recusa GRIB incompleto" "incompleto" gfs gera --grib "${T}/corte.grib2" --wps "${W}" --dest "${T}/m3"
 head -c 900 "${T}/met/FILE:2026-03-29_00" > "${T}/cortado"
@@ -225,12 +236,14 @@ S="${T}/escala"
 passa "monta 128, 256 e 512 PETs" prep --pets 128 256 512 --reps 1 --dest "${S}"
 cp "${T}/saida" "${T}/saida.prep"
 passa "avisa o que não levou (MOM_input)" grep -q MOM_input "${T}/saida.prep"
+passa "ignora streams de pacotes desligados (padrões do Registry)" \
+      grep -qE 'iau .*lbc_in .*da_state .*ugwp_oro_data_in .*ugwp_ngw_in ' "${T}/saida.prep"
 D="${S}/p0512/rep1"
 nml_atm() {
   local n="${D}/namelist.atmosphere"
   tem "$n" "config_dt = 300\.0   ! passo" && tem "$n" "config_len_disp = 60000\.0" &&
   tem "$n" "config_run_duration = '1_00:00:00'" && tem "$n" "'x1.2562.graph.info.part.'" &&
-  tem "${D}/streams.atmosphere" "x1.2562.init.nc" && ! grep -q 'x1\.642\.' "$n" "${D}/streams.atmosphere"
+  tem "${D}/streams.atmosphere" "x1.2562.init.nc" && tem "${D}/streams.atmosphere" '2026032900_.*\.x2562L55\.nc' && ! grep -q 'x1\.642\.' "$n" "${D}/streams.atmosphere"
 }
 passa "namelist e streams na malha nova" nml_atm
 passa "base intocada" grep -q "config_dt = 600.0" "${B}/namelist.atmosphere"
@@ -240,6 +253,19 @@ recusa "recusa init.nc com outros níveis" "nVertLevels" python3 "${E}/prepara_e
 cp -r "${B}" "${T}/base2"; sed -i '/name="surface"/s/input_interval="none"/input_interval="24:00:00"/' "${T}/base2/streams.atmosphere"
 recusa "recusa stream de superfície ativo sem arquivo" "surface" python3 "${E}/prepara_escala.py" --base "${T}/base2" \
        --init "${T}/x1.2562.init.nc" --graph "${T}/x1.2562.graph.info" --exe "${T}/atmosphere_model" --dest "${T}/e4"
+
+# Pacote ligado no namelist: o stream volta a exigir o arquivo.
+liga_pacote() {   # liga_pacote STREAM OPÇÃO VALOR
+  local b="${T}/base-$1"
+  cp -r "${B}" "$b"; sed -i "s|^&physics|\&physics\n    $2 = $3|" "$b/namelist.atmosphere"
+  recusa "recusa $1 com $2 = $3" "o stream \"$1\" lê" python3 "${E}/prepara_escala.py" --base "$b" \
+         --init "${T}/x1.2562.init.nc" --graph "${T}/x1.2562.graph.info" --exe "${T}/atmosphere_model" --dest "${T}/e-$1"
+}
+liga_pacote iau config_IAU_option "'on'"
+liga_pacote lbc_in config_apply_lbcs true
+liga_pacote da_state config_jedi_da .true.
+liga_pacote ugwp_oro_data_in config_gwdo_scheme "'bl_ugwp_gwdo'"
+liga_pacote ugwp_ngw_in config_ngw_scheme T
 
 # --- 3. roda-c0-mpas.sh -------------------------------------------------------
 echo "roda-c0-mpas.sh"
