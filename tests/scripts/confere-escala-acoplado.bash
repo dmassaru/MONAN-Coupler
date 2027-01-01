@@ -326,7 +326,7 @@ PY
     tem "${T}/troca.txt" 'fora da comparação: monan2_import_20260320_000000.nc$' &&
     tem "${T}/troca.txt" '^### monan2_import: média dos 2 horários' &&
     tem "${T}/troca.txt" '^\| So_t \| 290 \| 291 \| 1 \| 1 \| .* \| 2 \|$' &&
-    tem "${T}/troca.txt" '^\| Foxx_sen \| 0\.333[0-9]+ \| 0\.333[0-9]+ \| .* \| 3 \|$' && ! grep -q nan "${T}/troca.txt"; }
+    tem "${T}/troca.txt" '^\| Foxx_sen \| 0\.333[0-9]+ \| 0\.333[0-9]+ \| .* \| 3 \|$' && ! grep -qw nan "${T}/troca.txt"; }
   passa "pula o horário só com terra e não devolve NaN" troca_ok
   rota_ok() { python3 "${E}/mede_rota_oceano.py" "${T}/t1" "${T}/t2" --hgrid "${T}/$1" > "${T}/rota.txt" &&
     [[ $(grep -cE '^\| Foxx_sen \| 0\.323[0-9]* ' "${T}/rota.txt") == 2 ]] && tem "${T}/rota.txt" 'células de mar: 0.00 %'; }
