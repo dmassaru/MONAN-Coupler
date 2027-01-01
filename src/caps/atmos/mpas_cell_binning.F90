@@ -3,7 +3,7 @@
 !!
 !! map_cells_to_regular_grid leva os valores das células MPAS de todos os
 !! PETs à grade regular 360x180, pela média por caixa de 1 grau, em etapas:
-!! bin_cells_local, mpas_mpi_comm, ordered_sum_bcast, fill_empty_bins,
+!! bin_cells_local, mpas_mpi_comm, ordered_sum_to_root, fill_empty_bins,
 !! diagnósticos no log e copy_to_local_grid. É o algoritmo da troca 'cap'
 !! de ATM@mpas para ATM@atm_cap do mapa de acoplamento; quem o chama é o
 !! adaptador do MPAS (mpas_adapter.F90, state_set_field_1d).
@@ -25,16 +25,25 @@ module mpas_cell_binning_mod
   ! Etapas de cálculo de map_cells_to_regular_grid, públicas para os testes
   ! com valor esperado (tests/unit).
   public :: bin_cells_local, fill_empty_bins
+  public :: pack_touched_boxes, add_packed_boxes
+  public :: PACK_SIZE
+
+  ! Colunas de uma caixa empacotada para o envio ao PET 0
+  integer, parameter :: PACK_INDEX = 1   !< posição da caixa na grade, column-major
+  integer, parameter :: PACK_SUM   = 2   !< soma das células locais na caixa
+  integer, parameter :: PACK_COUNT = 3   !< número de células locais na caixa
+  integer, parameter :: PACK_SIZE  = 3
 
 contains
 
   !> @brief Leva os valores das células MPAS à grade regular 360x180 (média).
   !!
   !! Etapas: bin_cells_local (soma e contagem locais por caixa de 1 grau),
-  !! mpas_mpi_comm (comunicador do componente), ordered_sum_bcast (soma
-  !! reprodutível entre PETs), média soma/contagem, fill_empty_bins
-  !! (preenchimento das caixas sem célula), diagnósticos no log e
-  !! copy_to_local_grid (porção local de fptr2d, na convenção [-180,180)).
+  !! mpas_mpi_comm (comunicador do componente), ordered_sum_to_root (soma
+  !! reprodutível entre PETs, no PET 0), média soma/contagem, fill_empty_bins
+  !! (preenchimento das caixas sem célula) e diagnósticos no log, também no
+  !! PET 0, difusão do campo pronto e copy_to_local_grid (porção local de
+  !! fptr2d, na convenção [-180,180)).
   subroutine map_cells_to_regular_grid(n, lon_rad, lat_rad, data, fldname, fptr2d, rc)
     integer, parameter :: N_FILL_ITER = 12
     character(len=*), parameter :: subname = 'state_set_field_1d'
@@ -50,7 +59,9 @@ contains
     real(ESMF_KIND_R8), allocatable :: count_local(:,:)
     real(ESMF_KIND_R8), allocatable :: sum_global(:,:)
     real(ESMF_KIND_R8), allocatable :: sum_local(:,:)
+    integer :: ierr
     integer :: mpi_comm_use
+    integer :: my_rank
     integer :: n_holes_post
     integer :: n_holes_pre
     type(ESMF_VM) :: vm_local
@@ -66,24 +77,30 @@ contains
     call mpas_mpi_comm(subname, vm_local, mpi_comm_use, rc)
     if (rc /= ESMF_SUCCESS) return
 
-    ! 3. Redução das somas e contagens (tiles Voronoi disjuntos por PET)
-    call ordered_sum_bcast(sum_local, count_local, sum_global, count_global, &
-                           mpi_comm_use)
+    ! 3. Redução das somas e contagens no PET 0 (tiles Voronoi disjuntos por PET)
+    call ordered_sum_to_root(sum_local, count_local, sum_global, count_global, &
+                             mpi_comm_use)
 
-    ! 4. Média: dividir soma por contagem (preserva 0 onde contagem=0)
-    where (count_global > 0.5_ESMF_KIND_R8)
-      buf_global = sum_global / count_global
-    elsewhere
-      buf_global = 0.0_ESMF_KIND_R8
-    end where
+    ! 4. Média e preenchimento só no PET 0, o único que tem as somas
+    call MPI_Comm_rank(mpi_comm_use, my_rank, ierr)
+    if (my_rank == 0) then
+      ! Dividir soma por contagem (preserva 0 onde contagem=0)
+      where (count_global > 0.5_ESMF_KIND_R8)
+        buf_global = sum_global / count_global
+      elsewhere
+        buf_global = 0.0_ESMF_KIND_R8
+      end where
 
-    ! Preenchimento espacial das caixas sem célula Voronoi
-    call fill_empty_bins(N_FILL_ITER, buf_global, count_global, &
-                         n_holes_pre, n_holes_post)
-    if (log_debug_enabled()) then
-      call log_fill_marker(fldname, N_FILL_ITER, n_holes_pre, n_holes_post, rc)
-      call log_dup_diag(vm_local, fldname, n, count_global, rc)
+      ! Preenchimento espacial das caixas sem célula Voronoi
+      call fill_empty_bins(N_FILL_ITER, buf_global, count_global, &
+                           n_holes_pre, n_holes_post)
+      if (log_debug_enabled()) then
+        call log_fill_marker(fldname, N_FILL_ITER, n_holes_pre, n_holes_post, rc)
+        call log_dup_diag(vm_local, fldname, n, count_global, rc)
+      end if
     end if
+    call MPI_Bcast(buf_global, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
+                   0, mpi_comm_use, ierr)
 
     ! 5. Copiar do buffer global para a porção LOCAL da fptr2d.
     call copy_to_local_grid(buf_global, fptr2d)
@@ -128,7 +145,7 @@ contains
   !> @brief Comunicador MPI do componente em execução (o do MPAS-A).
   !!
   !! Não cair para MPI_COMM_WORLD. No modo concurrent o MPAS roda em
-  !! subconjunto próprio de PETs, e as coletivas de ordered_sum_bcast
+  !! subconjunto próprio de PETs, e as coletivas de ordered_sum_to_root
   !! reúnem os tiles Voronoi disjuntos SOBRE esse subconjunto. Usar
   !! MPI_COMM_WORLD (todos os ranks, inclusive os PETs do OCN, que NÃO
   !! executam este código) travaria o coletivo: deadlock. Um erro de VM é
@@ -153,86 +170,128 @@ contains
     end if
   end subroutine mpas_mpi_comm
 
-  !> @brief Soma entre PETs, reprodutível, das somas e contagens locais.
+  !> @brief Soma entre PETs, reprodutível, das somas e contagens locais, no PET 0.
   !!
-  !! Gather em ordem de rank mais soma local, em lugar de
-  !! MPI_Allreduce(MPI_SUM).
+  !! O PET 0 recebe as caixas de todos os PETs e as soma em ordem CRESCENTE
+  !! DE RANK, em lugar de MPI_Allreduce(MPI_SUM) ou MPI_Reduce.
   !!
-  !! Por quê: com avg_dup = 1,35 e max_dup = 2 (linha "DIAG cell_binning
-  !! coverage" de log_dup_diag), é comum que duas células Voronoi caiam na
-  !! mesma caixa de 1 grau da grade regular. Quando as duas estão em PETs
-  !! diferentes, a soma daquela caixa é feita PELA coletiva. Soma de ponto
-  !! flutuante não é associativa, e o padrão MPI não exige que a árvore de
-  !! redução seja idêntica entre execuções: o MPICH pode escolher árvores
-  !! diferentes conforme o momento, e o resultado varia no último bit de uma
-  !! execução para outra. As variáveis do MPICH que desligam a soma parcial
-  !! por nó (MPICH_ALLREDUCE_NO_SMP=1) e a coletiva em memória compartilhada
-  !! (MPICH_SHARED_MEM_COLL_OPT=0) não garantem reprodutibilidade bit a bit,
-  !! porque o padrão MPI não a exige.
+  !! Por quê: é comum que duas células Voronoi caiam na mesma caixa de 1 grau
+  !! (linha "DIAG cell_binning coverage" de log_dup_diag). Quando elas estão
+  !! em PETs diferentes, a soma daquela caixa é feita entre PETs. Soma de
+  !! ponto flutuante não é associativa, e o padrão MPI não exige que a árvore
+  !! de redução seja idêntica entre execuções: o resultado poderia variar no
+  !! último bit de uma execução para outra. A ordem por rank é fixa e
+  !! independe da topologia e do tempo de chegada.
   !!
-  !! Como: MPI_Gather traz os arranjos locais de TODOS os PETs a um único
-  !! PET, que soma em ordem CRESCENTE DE RANK, ordem fixa e independente de
-  !! topologia e de tempo de chegada. O MPI_Bcast devolve o resultado, de
-  !! modo que todos os PETs ficam com o MESMO valor, a mesma garantia do
-  !! Allreduce. MPI_Reduce mais MPI_Bcast gastaria menos memória, mas o
-  !! MPI_Reduce tem o mesmo problema: a ordem da soma fica a cargo da
-  !! implementação.
+  !! Cada PET envia só as caixas que têm células suas (pack_touched_boxes):
+  !! uma caixa sem célula local contribuiria com zero, que não altera a soma.
+  !! Assim, o volume recebido pelo PET 0 depende do número de células da
+  !! malha, e não do número de PETs vezes as 64800 caixas da grade.
   !!
-  !! Custo: os arranjos são NX_G*NY_G = 64800 dobros, cerca de 520 kB cada.
-  !! Com 64 PETs o buffer do gather chega a 33 MB por arranjo no PET raiz,
-  !! alocado e liberado a cada chamada. A soma no raiz é O(nPets * 64800).
-  !! Tudo isso acontece uma vez por campo por janela de acoplamento, não por
-  !! passo de tempo do modelo.
-  subroutine ordered_sum_bcast(sum_local, count_local, sum_global, count_global, &
-                               mpi_comm_use)
+  !! @param[in]  sum_local     soma local por caixa
+  !! @param[in]  count_local   contagem local por caixa
+  !! @param[out] sum_global    soma de todos os PETs (definida só no PET 0)
+  !! @param[out] count_global  contagem de todos os PETs (definida só no PET 0)
+  !! @param[in]  mpi_comm_use  comunicador do componente
+  subroutine ordered_sum_to_root(sum_local, count_local, sum_global, count_global, &
+                                 mpi_comm_use)
     real(ESMF_KIND_R8), intent(in)  :: sum_local(ATM_NX, ATM_NY)
     real(ESMF_KIND_R8), intent(in)  :: count_local(ATM_NX, ATM_NY)
     real(ESMF_KIND_R8), intent(out) :: sum_global(ATM_NX, ATM_NY)
     real(ESMF_KIND_R8), intent(out) :: count_global(ATM_NX, ATM_NY)
     integer, intent(in) :: mpi_comm_use
-    real(ESMF_KIND_R8), allocatable :: cnt_gath(:,:,:)
-    real(ESMF_KIND_R8), allocatable :: sum_gath(:,:,:)
-    integer :: ierr_red
-    integer :: iPet_red
-    integer :: myRank_red
-    integer :: nPets_red
+    integer, allocatable :: offsets(:)
+    integer, allocatable :: sizes(:)
+    real(ESMF_KIND_R8), allocatable :: packed_all(:,:)
+    real(ESMF_KIND_R8), allocatable :: packed_local(:,:)
+    integer :: ierr
+    integer :: ipet
+    integer :: my_rank
+    integer :: n_pets
+    integer :: n_received
 
-    call MPI_Comm_size(mpi_comm_use, nPets_red,  ierr_red)
-    call MPI_Comm_rank(mpi_comm_use, myRank_red, ierr_red)
+    call MPI_Comm_size(mpi_comm_use, n_pets,  ierr)
+    call MPI_Comm_rank(mpi_comm_use, my_rank, ierr)
 
-    if (myRank_red == 0) then
-      allocate(sum_gath(ATM_NX, ATM_NY, nPets_red))
-      allocate(cnt_gath(ATM_NX, ATM_NY, nPets_red))
-    else
-      ! Alocação mínima: o buffer de recepção só é lido no raiz, mas
-      ! precisa existir como argumento válido em todos os ranks.
-      allocate(sum_gath(1,1,1), cnt_gath(1,1,1))
-    end if
+    call pack_touched_boxes(sum_local, count_local, packed_local)
 
-    call MPI_Gather(sum_local,  ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                    sum_gath,   ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                    0, mpi_comm_use, ierr_red)
-    call MPI_Gather(count_local, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                    cnt_gath,    ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                    0, mpi_comm_use, ierr_red)
+    ! Tamanhos e deslocamentos são usados só no PET 0, mas precisam existir
+    ! como argumentos válidos em todos os PETs.
+    allocate(sizes(n_pets), offsets(n_pets))
+    sizes = 0
+    call MPI_Gather(size(packed_local), 1, MPI_INTEGER, sizes, 1, MPI_INTEGER, &
+                    0, mpi_comm_use, ierr)
+    offsets(1) = 0
+    do ipet = 2, n_pets
+      offsets(ipet) = offsets(ipet - 1) + sizes(ipet - 1)
+    end do
+    n_received = sum(sizes) / PACK_SIZE
+    allocate(packed_all(PACK_SIZE, n_received))
 
-    if (myRank_red == 0) then
-      ! Soma em ordem crescente de rank: ordem fixa, reprodutível.
-      sum_global   = 0.0_ESMF_KIND_R8
-      count_global = 0.0_ESMF_KIND_R8
-      do iPet_red = 1, nPets_red
-        sum_global   = sum_global   + sum_gath(:,:,iPet_red)
-        count_global = count_global + cnt_gath(:,:,iPet_red)
+    call MPI_Gatherv(packed_local, size(packed_local), MPI_DOUBLE_PRECISION, &
+                     packed_all, sizes, offsets, MPI_DOUBLE_PRECISION, &
+                     0, mpi_comm_use, ierr)
+
+    ! packed_all está em ordem crescente de rank: ordem fixa, reprodutível.
+    if (my_rank == 0) call add_packed_boxes(packed_all, sum_global, count_global)
+  end subroutine ordered_sum_to_root
+
+  !> @brief Separa as caixas que têm células deste PET: uma coluna por caixa, com
+  !! a posição na grade (column-major), a soma e a contagem.
+  !!
+  !! A posição e a contagem vão como reais, para que cada PET envie uma só
+  !! mensagem; os dois são inteiros pequenos, representados sem erro.
+  !!
+  !! @param[in]  sum_local    soma local por caixa
+  !! @param[in]  count_local  contagem local por caixa
+  !! @param[out] packed       caixas com células, (PACK_SIZE, número de caixas)
+  pure subroutine pack_touched_boxes(sum_local, count_local, packed)
+    real(ESMF_KIND_R8), intent(in) :: sum_local(ATM_NX, ATM_NY)
+    real(ESMF_KIND_R8), intent(in) :: count_local(ATM_NX, ATM_NY)
+    real(ESMF_KIND_R8), allocatable, intent(out) :: packed(:,:)
+    integer :: ig
+    integer :: jg
+    integer :: k
+
+    allocate(packed(PACK_SIZE, count(count_local > 0.5_ESMF_KIND_R8)))
+    k = 0
+    do jg = 1, ATM_NY
+      do ig = 1, ATM_NX
+        if (count_local(ig, jg) > 0.5_ESMF_KIND_R8) then
+          k = k + 1
+          packed(PACK_INDEX, k) = real((jg - 1) * ATM_NX + ig, ESMF_KIND_R8)
+          packed(PACK_SUM, k)   = sum_local(ig, jg)
+          packed(PACK_COUNT, k) = count_local(ig, jg)
+        end if
       end do
-    end if
+    end do
+  end subroutine pack_touched_boxes
 
-    call MPI_Bcast(sum_global,   ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                   0, mpi_comm_use, ierr_red)
-    call MPI_Bcast(count_global, ATM_NX*ATM_NY, MPI_DOUBLE_PRECISION, &
-                   0, mpi_comm_use, ierr_red)
+  !> @brief Soma as caixas empacotadas (pack_touched_boxes) na grade global, na
+  !! ordem das colunas de packed. Caixa que não aparece fica com zero.
+  !!
+  !! @param[in]  packed        caixas de todos os PETs, em ordem de rank
+  !! @param[out] sum_global    soma por caixa
+  !! @param[out] count_global  contagem por caixa
+  pure subroutine add_packed_boxes(packed, sum_global, count_global)
+    real(ESMF_KIND_R8), intent(in)  :: packed(:,:)
+    real(ESMF_KIND_R8), intent(out) :: sum_global(ATM_NX, ATM_NY)
+    real(ESMF_KIND_R8), intent(out) :: count_global(ATM_NX, ATM_NY)
+    integer :: box
+    integer :: ig
+    integer :: jg
+    integer :: k
 
-    deallocate(sum_gath, cnt_gath)
-  end subroutine ordered_sum_bcast
+    sum_global   = 0.0_ESMF_KIND_R8
+    count_global = 0.0_ESMF_KIND_R8
+    do k = 1, size(packed, 2)
+      box = nint(packed(PACK_INDEX, k))
+      ig  = mod(box - 1, ATM_NX) + 1
+      jg  = (box - 1) / ATM_NX + 1
+      sum_global(ig, jg)   = sum_global(ig, jg)   + packed(PACK_SUM, k)
+      count_global(ig, jg) = count_global(ig, jg) + packed(PACK_COUNT, k)
+    end do
+  end subroutine add_packed_boxes
 
   !> @brief Preenche as caixas sem célula Voronoi (count_global < 0,5) com a média
   !! dos vizinhos preenchidos, em n_iter passadas.
@@ -242,7 +301,8 @@ contains
   !! listras verticais nos campos de fluxo. 12 iterações cobrem lacunas de
   !! até ~12° de largura (a faixa em i_nativo=172..177, no Pacífico, tem ~6°).
   !! A caixa preenchida recebe contagem 0,5 e passa a servir de vizinha na
-  !! mesma passada (a ordem dos laços faz parte do resultado).
+  !! mesma passada (a ordem dos laços faz parte do resultado). Uma passada que
+  !! não preenche nada encerra o laço: as seguintes repetiriam o mesmo estado.
   subroutine fill_empty_bins(n_iter, buf_global, count_global, n_holes_pre, n_holes_post)
     integer, intent(in) :: n_iter
     real(ESMF_KIND_R8), intent(inout) :: buf_global(ATM_NX, ATM_NY)
@@ -255,6 +315,7 @@ contains
     integer :: ii_f
     integer :: ja_f
     integer :: jj_f
+    integer :: n_filled
     integer :: n_it
     integer :: n_nbr_f
     real(ESMF_KIND_R8) :: sum_nbr_f
@@ -262,6 +323,7 @@ contains
     n_holes_pre = count(count_global < 0.5_ESMF_KIND_R8)
 
     do n_it = 1, n_iter
+      n_filled = 0
       do jj_f = 1, ATM_NY
         do ii_f = 1, ATM_NX
           if (count_global(ii_f, jj_f) < 0.5_ESMF_KIND_R8) then
@@ -281,10 +343,12 @@ contains
             if (n_nbr_f > 0) then
               buf_global(ii_f, jj_f)   = sum_nbr_f / real(n_nbr_f, ESMF_KIND_R8)
               count_global(ii_f, jj_f) = 0.5_ESMF_KIND_R8
+              n_filled = n_filled + 1
             end if
           end if
         end do
       end do
+      if (n_filled == 0) exit
     end do
 
     n_holes_post = count(count_global < 0.5_ESMF_KIND_R8)

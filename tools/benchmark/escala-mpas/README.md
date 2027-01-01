@@ -121,3 +121,9 @@ python3 $E/extrai_acoplado.py $REF/acoplado-60km $REF/acoplado-60km-hybrid --c0 
 ```
 
 Falta confirmar na Jaci que o modo `hybrid` elimina a falha. Se confirmar, rodadas operacionais com cerca de 1000 PETs ou mais precisarão da variável no `run_esmApp.jaci`, que este benchmark não altera.
+
+### 6.2 Exportação com envio só das caixas com células
+
+Os tempos do cap acima são os da exportação em que cada PET enviava ao PET 0 a grade de 360 × 180 inteira, duas vezes por campo. Agora cada PET envia só as caixas que têm células suas (`ordered_sum_to_root`, `src/caps/atmos/mpas_cell_binning.F90`), e o PET 0 as soma na mesma ordem de PETs. Os resultados devem ser idênticos bit a bit, com o mesmo número de PETs. Falta validar e medir na Jaci.
+
+Para medir, prepare outro destino com o mesmo comando da seção 6 (`--dest $REF/acoplado-60km-export`) e extraia os dois diretórios separadamente. Não passe os dois ao mesmo `extrai_acoplado.py`: as rodadas novas substituiriam as antigas na tabela.
