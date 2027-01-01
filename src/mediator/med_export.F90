@@ -11,19 +11,35 @@
 
 module med_export_mod
   use ESMF
-  use med_cap_types_mod, only: MED_InternalState, COMPL_IFRAC_EXP, med_field_index
+  use med_cap_types_mod, only: MED_InternalState, COMPL_IFRAC_EXP, med_field_index, MED_FIELDS, &
+                               F_TAUX, F_TAUY, F_SEN, F_EVAP, F_LWNET, F_SWVDR, F_SWVDF,      &
+                               F_SWIDR, F_SWIDF, F_RAIN, F_SNOW
   use cpl_fields_mod, only: CPL_NAME_LEN
   use cpl_map_mod, only: cpl_route_fields
   use coupler_config_mod, only: cpl_current_config
   use med_diag_mod, only: record_fill
-  use med_cap_methods_mod, only: FillInternalField, RegridOrCopy, route_fill
+  use med_cap_methods_mod, only: CreateInternalField, FillInternalField, RegridOrCopy, route_fill
   use coupler_constants_mod, only: T_ICE_MIN
   use coupler_log_mod, only: COMP_MED, log_error, log_info, log_warning, log_debug
+  use coupler_utils_mod, only: ChkErr
 
   implicit none
   private
 
   public :: export_to_components
+
+  !> Fluxos para o oceano que valem só sobre o mar (posições em MED_FIELDS):
+  !! zerados nas caixas de terra antes da rota atm2ocn (zero_fluxes_over_land)
+  !! e corrigidos depois dela nas células costeiras (average_fluxes_over_sea).
+  integer, parameter :: LAND_ZEROED(*) = [F_TAUX, F_TAUY, F_SEN, F_EVAP, F_LWNET, &
+    F_SWVDR, F_SWVDF, F_SWIDR, F_SWIDF, F_RAIN, F_SNOW]
+
+  !> Abaixo disso, a caixa da malha de fluxo é de terra. Valor central entre 0
+  !! (terra) e 1 (mar), robusto a uma mistura de borda na máscara.
+  real(ESMF_KIND_R8), parameter :: SEA_MASK_MIN = 0.5_ESMF_KIND_R8
+
+  !> Parte de mar abaixo da qual a célula é tratada como sem mar.
+  real(ESMF_KIND_R8), parameter :: SEA_FRAC_MIN = 1.0e-6_ESMF_KIND_R8
 
 contains
 
@@ -38,6 +54,9 @@ contains
   !! outras, e a ordem não muda os valores. Uma falha de um campo fica no
   !! log (RegridOrCopy a registra) e não interrompe a exportação: o campo
   !! mantém o valor anterior.
+  !!
+  !! Depois do laço, average_fluxes_over_sea corrige os fluxos nas células
+  !! costeiras, quando a rota mistura caixas de mar e de terra.
   !!
   !! Ficam explícitos, antes do laço:
   !!  - Si_ifrac, pela rota conservativa 'atm2ocn_ice' (export_ice_fraction):
@@ -72,6 +91,10 @@ contains
     if (.not. is%ocn%omask_done) then
       call regrid_land_mask(is, importState)
     end if
+    if (.not. is%ocn%sea_frac_done) then
+      call regrid_sea_fraction(is, rc)
+      if (ChkErr(rc, __LINE__, __FILE__)) return
+    end if
 
     call zero_fluxes_over_land(is, rc)
     call export_ice_fraction(is, exportState, rc)
@@ -88,6 +111,8 @@ contains
       end if
       call RegridOrCopy(is%fields(k)%field, exportState, names(i), is, rc)
     end do
+    call average_fluxes_over_sea(is, exportState, rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
     rc = ESMF_SUCCESS
 
   end subroutine export_to_components
@@ -179,80 +204,123 @@ contains
   end subroutine export_ice_fraction
 
   !> @brief Zera, sobre terra (máscara is%ocn%omask), os fluxos que o
-  !! mediador envia ao oceano.
+  !! mediador envia ao oceano (LAND_ZEROED).
   !! @param[in]    is  estado interno do mediador
   !! @param[inout] rc  código de retorno
   subroutine zero_fluxes_over_land(is, rc)
     type(MED_InternalState), pointer :: is
     integer, intent(inout) :: rc
-    integer :: n_land_masked
-    real(ESMF_KIND_R8), pointer :: p_taux(:,:), p_tauy(:,:), p_sen(:,:)
-    real(ESMF_KIND_R8), pointer :: p_evap(:,:), p_lwnet(:,:)
-    real(ESMF_KIND_R8), pointer :: p_swvdr(:,:), p_swvdf(:,:)
-    real(ESMF_KIND_R8), pointer :: p_swidr(:,:), p_swidf(:,:)
-    real(ESMF_KIND_R8), pointer :: p_rain(:,:),  p_snow(:,:)
-    real(ESMF_KIND_R8), pointer :: p_omask(:,:)
-    logical, allocatable :: land_mask(:,:)
+    integer :: n
+    real(ESMF_KIND_R8), pointer :: omask(:,:), flux(:,:)
     character(len=160) :: logmsg
 
-    nullify(p_taux, p_tauy, p_sen, p_evap, p_lwnet)
-    nullify(p_swvdr, p_swvdf, p_swidr, p_swidf, p_rain, p_snow, p_omask)
+    nullify(omask)
+    call ESMF_FieldGet(is%ocn%omask, farrayPtr=omask, rc=rc)
+    if (.not. associated(omask)) return
 
-    call ESMF_FieldGet(is%ocn%omask, farrayPtr=p_omask, rc=rc)
-    if (associated(p_omask)) then
-      ! Máscara REAL (So_omask regridada), e não
-      ! inferida por SST. p_omask < 0.5 = terra (limiar central entre
-      ! 0=terra e 1=oceano; robusto a pequena mistura de borda do
-      ! regrid NEAREST_STOD, que deveria ser quase sempre exatamente
-      ! 0 ou 1 de qualquer forma).
-      allocate(land_mask(lbound(p_omask,1):ubound(p_omask,1), &
-                         lbound(p_omask,2):ubound(p_omask,2)))
-      land_mask = (p_omask < 0.5_ESMF_KIND_R8)
-      n_land_masked = count(land_mask)
+    do n = 1, size(LAND_ZEROED)
+      nullify(flux)
+      call ESMF_FieldGet(is%fields(LAND_ZEROED(n))%field, farrayPtr=flux, rc=rc)
+      if (rc == ESMF_SUCCESS .and. associated(flux)) then
+        where (omask < SEA_MASK_MIN) flux = 0.0_ESMF_KIND_R8
+      end if
+    end do
+    rc = ESMF_SUCCESS
 
-      ! Helper macro: aplicar máscara em cada fluxo
-      call ESMF_FieldGet(is%ocn_flx%taux,  farrayPtr=p_taux,  rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_taux))  &
-        where (land_mask) p_taux  = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%tauy,  farrayPtr=p_tauy,  rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_tauy))  &
-        where (land_mask) p_tauy  = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%sen,   farrayPtr=p_sen,   rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_sen))   &
-        where (land_mask) p_sen   = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%evap,  farrayPtr=p_evap,  rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_evap))  &
-        where (land_mask) p_evap  = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%lwnet, farrayPtr=p_lwnet, rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_lwnet)) &
-        where (land_mask) p_lwnet = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%swvdr, farrayPtr=p_swvdr, rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_swvdr)) &
-        where (land_mask) p_swvdr = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%swvdf, farrayPtr=p_swvdf, rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_swvdf)) &
-        where (land_mask) p_swvdf = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%swidr, farrayPtr=p_swidr, rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_swidr)) &
-        where (land_mask) p_swidr = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%swidf, farrayPtr=p_swidf, rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_swidf)) &
-        where (land_mask) p_swidf = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%rain,  farrayPtr=p_rain,  rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_rain))  &
-        where (land_mask) p_rain  = 0.0_ESMF_KIND_R8
-      call ESMF_FieldGet(is%ocn_flx%snow,  farrayPtr=p_snow,  rc=rc)
-      if (rc == ESMF_SUCCESS .and. associated(p_snow))  &
-        where (land_mask) p_snow  = 0.0_ESMF_KIND_R8
-      rc = ESMF_SUCCESS
-
-      write(logmsg, '(A,I0,A)') 'fluxos zerados em ', n_land_masked, &
-        ' celulas de terra (mascara So_omask)'
-      call log_debug(COMP_MED, trim(logmsg))
-
-      deallocate(land_mask)
-    end if
+    write(logmsg, '(A,I0,A)') 'fluxos zerados em ', count(omask < SEA_MASK_MIN), &
+      ' celulas de terra (mascara So_omask)'
+    call log_debug(COMP_MED, trim(logmsg))
   end subroutine zero_fluxes_over_land
+
+  !> @brief Parte de mar que a rota atm2ocn vê em cada célula do oceano
+  !! (is%ocn%sea_frac): a mesma máscara que zera os fluxos sobre terra, 1 no
+  !! mar e 0 em terra, interpolada pela rota. Calculada uma vez por rodada,
+  !! depois de regrid_land_mask.
+  !! @param[in]    is  estado interno do mediador
+  !! @param[inout] rc  código de retorno
+  subroutine regrid_sea_fraction(is, rc)
+    type(MED_InternalState), pointer :: is
+    integer, intent(inout) :: rc
+    type(ESMF_Field) :: sea
+    real(ESMF_KIND_R8), pointer :: omask(:,:), sea_ptr(:,:)
+    integer :: n_de
+
+    call CreateInternalField(sea, is%atm_grid, 'med_sea', rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    call CreateInternalField(is%ocn%sea_frac, is%ocn_grid, 'med_sea_frac', rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+
+    call ESMF_FieldGet(sea, localDeCount=n_de, rc=rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    if (n_de > 0) then
+      call ESMF_FieldGet(is%ocn%omask, farrayPtr=omask, rc=rc)
+      if (ChkErr(rc, __LINE__, __FILE__)) return
+      call ESMF_FieldGet(sea, farrayPtr=sea_ptr, rc=rc)
+      if (ChkErr(rc, __LINE__, __FILE__)) return
+      sea_ptr = merge(0.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8, omask < SEA_MASK_MIN)
+    end if
+
+    call is%regrid%apply('atm2ocn', sea, is%ocn%sea_frac, rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    call ESMF_FieldDestroy(sea, rc=rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    call log_coastal_cells(is)
+    is%ocn%sea_frac_done = .true.
+  end subroutine regrid_sea_fraction
+
+  !> @brief Registra quantas células deste PET têm mar e terra pela rota
+  !! atm2ocn. Nenhuma linha se não há célula assim (vizinho mais próximo).
+  !! @param[in] is  estado interno do mediador
+  subroutine log_coastal_cells(is)
+    type(MED_InternalState), pointer :: is
+    real(ESMF_KIND_R8), pointer :: frac(:,:)
+    character(len=160) :: logmsg
+    integer :: n_de, n_coast, rc
+
+    call ESMF_FieldGet(is%ocn%sea_frac, localDeCount=n_de, rc=rc)
+    if (rc /= ESMF_SUCCESS .or. n_de == 0) return
+    call ESMF_FieldGet(is%ocn%sea_frac, farrayPtr=frac, rc=rc)
+    if (rc /= ESMF_SUCCESS) return
+    n_coast = count(frac > SEA_FRAC_MIN .and. frac < 1.0_ESMF_KIND_R8 - SEA_FRAC_MIN)
+    if (n_coast == 0) return
+    write(logmsg, '(A,I0,A)') 'fluxos do oceano pela media so das caixas de mar em ', &
+      n_coast, ' celulas costeiras'
+    call log_info(COMP_MED, trim(logmsg))
+  end subroutine log_coastal_cells
+
+  !> @brief Tira dos fluxos exportados ao oceano (LAND_ZEROED) o efeito das
+  !! caixas de terra: o fluxo interpolado, que inclui os zeros dessas caixas,
+  !! é dividido pela parte de mar da célula, e passa a ser a média só das
+  !! caixas de mar.
+  !!
+  !! Só muda as células com mar e terra: com o vizinho mais próximo, a parte
+  !! de mar é 0 ou 1, e nada muda. Uma célula sem caixa de mar fica com zero.
+  !! @param[in]    is           estado interno do mediador
+  !! @param[inout] exportState  estado de exportação
+  !! @param[inout] rc           código de retorno
+  subroutine average_fluxes_over_sea(is, exportState, rc)
+    type(MED_InternalState), pointer :: is
+    type(ESMF_State), intent(inout) :: exportState
+    integer, intent(inout) :: rc
+    type(ESMF_Field) :: field
+    real(ESMF_KIND_R8), pointer :: frac(:,:), flux(:,:)
+    integer :: n, n_de
+
+    call ESMF_FieldGet(is%ocn%sea_frac, localDeCount=n_de, rc=rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    if (n_de == 0) return
+    call ESMF_FieldGet(is%ocn%sea_frac, farrayPtr=frac, rc=rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+
+    do n = 1, size(LAND_ZEROED)
+      call ESMF_StateGet(exportState, itemName=trim(MED_FIELDS(LAND_ZEROED(n))%name), &
+                         field=field, rc=rc)
+      if (ChkErr(rc, __LINE__, __FILE__)) return
+      call ESMF_FieldGet(field, farrayPtr=flux, rc=rc)
+      if (ChkErr(rc, __LINE__, __FILE__)) return
+      where (frac > SEA_FRAC_MIN .and. frac < 1.0_ESMF_KIND_R8) flux = flux / frac
+    end do
+  end subroutine average_fluxes_over_sea
 
   !> @brief Interpola So_omask para a grade ATM (is%ocn%omask), uma vez por
   !! rodada, pela rota 'ocn2atm_landmask'.

@@ -107,6 +107,29 @@ for versao in antiga nova; do
 done
 
 difere=0
+
+# Fluxos nas células costeiras, com valor esperado (só a versão nova)
+( cd "${SAIDA}/nova" || exit 2
+  # shellcheck disable=SC2086
+  ${FC} ${EINC} -I. -ffree-line-length-none -fallow-argument-mismatch \
+    -O2 -ffp-contract=off -c "${RAIZ}/tests/completar/test_coast.F90" -o test_coast.o &&
+  # shellcheck disable=SC2086
+  ${FC} -o test_coast test_coast.o $(objetos "${RAIZ}" "${RAIZ}/tests/completar/test_coast.F90") ${ELIB} $(nf-config --flibs) -fopenmp
+) > "${SAIDA}/liga_costa.txt" 2>&1 \
+  || { cat "${SAIDA}/liga_costa.txt"; echo "ERRO: ligação do test_coast" >&2; exit 2; }
+for caso in "conserve 0.5 4" "conserve 1.0 1" "nearest_stod 0.5 4"; do
+  read -r metodo res np <<< "${caso}"
+  run="${SAIDA}/nova/costa_${metodo}_${res}_${np}"
+  rm -rf "${run}"; mkdir -p "${run}"; cp "${SAIDA}/dados/hgrid.nc" "${run}/"
+  # shellcheck disable=SC2086
+  ( cd "${run}" && ${MPIRUN} -n "${np}" ../test_coast "${metodo}" "${res}" > run.log 2>&1 )
+  if grep -q '^COSTA OK' "${run}/run.log"; then
+    echo "  costa ${metodo}, ${res} grau, ${np} PETs: $(grep 'celulas com' "${run}/run.log")"
+  else
+    tail -5 "${run}/run.log"; echo "  costa ${metodo}, ${res} grau, ${np} PETs: FALHOU"; difere=1
+  fi
+done
+
 # Linhas de log retiradas de propósito (tests/log-retirado.txt) ficam fora
 # da comparação com REV, que ainda as grava; as mensagens de REV passam
 # antes pelas traduções de texto (tests/log-traduzido.sed). Compara-se a

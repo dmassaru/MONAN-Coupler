@@ -29,7 +29,7 @@ Leva cerca de treze minutos e termina com um resumo (OK, FALHOU ou PULADO por co
 | `bulk` | `tests/bulk/compara-bulk.bash REV` | a física bulk dá valores diferentes, bit a bit |
 | `grade` | `tests/atmgrid/compara-grade-atm.bash REV` | a passagem das células MPAS para a grade do cap muda |
 | `malhas` | `tests/malhas/compara-malhas.bash REV` | as malhas do mediador, do cap atmosférico ou do SIS2 mudam, com 1, 4, 6 e 8 processos |
-| `completar` | `tests/completar/compara-completar.bash REV` | a SST, os campos exportados ou as contagens dos pontos completados mudam |
+| `completar` | `tests/completar/compara-completar.bash REV` | a SST, os campos exportados ou as contagens dos pontos completados mudam; ou se um fluxo para o oceano não chega com o valor esperado às células costeiras, com a rota `atm2ocn` conservativa (`test_coast.F90`) |
 | `unitarios` | `tests/unit/roda-unitarios.bash` | um teste com valor esperado ou o teste de consistência do mapa falha |
 | `mapa` | `tools/dev/mapa-acoplamento.py -c` | `docs/acoplamento.md` está desatualizado |
 | `cabecalhos` | `tools/dev/confere-cabecalhos.py` | uma rotina de módulo de `src/` sem cabeçalho começando por `!> @brief`, uma rotina interna sem linha `!>`, ou um nome depois de `@param` que não é argumento da rotina (modelo do README, convenção "Comentários") |
