@@ -249,7 +249,7 @@ Sistema sem vegetação, com todos os componentes trocando a cada 300 s e sem di
 4. **A troca frequente do sistema inteiro continua a pesar.** A cada 300 s, o total é cerca de 50 s maior que de hora em hora (220,5 contra cerca de 170). O cap explica só uma parte pequena: o oceano vai de 71 para 136 s, e o mediador, de 8 para 24 s.
 5. **Não medido com a troca agrupada:** 20 campos, e C1 de hora em hora com 512 PETs.
 
-Com 1024 PETs (02/01/2027, modo `hybrid`, 6 campos em cada sentido). O cap anterior não foi medido a cada 300 s nesse ponto; o valor com ≈ é uma conta por proporção:
+Com 1024 PETs (02/01/2027, modo `hybrid`, 6 campos em cada sentido). A rodada de hora em hora com vegetação é igual, bit a bit, à da seção 6.3 sem vegetação e com o cap anterior (73 arquivos, `nccmp`). O cap anterior não foi medido a cada 300 s nesse ponto; o valor com ≈ é uma conta por proporção:
 
 | 6 campos em cada sentido | Cap, antes → agora | Conectores, agora | Total no acoplador, antes → agora | Em relação a C0, antes → agora | Rodadas, antes e agora |
 | --- | ---: | ---: | ---: | ---: | ---: |
