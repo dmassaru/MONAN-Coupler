@@ -55,6 +55,7 @@ Quando um componente quebra, os outros esperam por ele e o job fica parado até 
 | `tools/benchmark/custo-base/extrai_custo_base.py`, `extrai_custo_veg.py` | custo do acoplamento por parcela (cap, mediador, conectores, espera) e custo da vegetação por campo e por troca | `tools/benchmark/custo-base/README.md` |
 | `tools/benchmark/escala-mpas/gera_gfs_wps.py`, `gera_init_malha.py`, `prepara_escala.py`, `extrai_escala.py` | escalabilidade do MONAN-A sozinho numa malha mais fina (60 km): condição inicial, diretórios por número de PETs e tabelas | `tools/benchmark/escala-mpas/README.md` |
 | `tools/benchmark/escala-mpas/prepara_acoplado.py`, `extrai_acoplado.py` | sistema acoplado com a atmosfera na malha mais fina: diretórios por número de PETs e custo do cap | `tools/benchmark/escala-mpas/README.md`, seção 6 |
+| `tools/benchmark/custo-campo/roda.bash`, `compila.bash`, `resume_custo_campo.py` | custo de um campo no cap da atmosfera, etapa por etapa, sem os modelos: separa a grade, o preenchimento e o número de PETs ([README](../tools/benchmark/custo-campo/README.md)) |
 
 Referência medida em 23 e 24/09/2026 (concorrente, icebergs ligados, 24 horas simuladas; atmosfera + oceano + gelo):
 
