@@ -539,7 +539,7 @@ Com a exportação anterior, que crescia com os PETs, a troca a cada passo custa
 
 ### 10.2 A resolução da grade de troca
 
-O padrão é 1° (360 × 180), e todos os resultados deste documento são dessa grade. A chave `exchange_res_deg` de `&nuopc_atm` a muda sem recompilar, de 0,25° a 1°, ao mesmo tempo no cap da atmosfera, na malha de fluxo do mediador e na vegetação sintética (`grid_res_deg` continua a mudar só os arquivos de diagnóstico). Outra resolução muda os resultados e pede uma linha de base nova. O teste de 0,5° a 60 km está em `../escala-mpas/README.md`, seção 6.3.
+O padrão é 1° (360 × 180), e os resultados deste documento são dessa grade, salvo onde se diz 0,5°. A chave `exchange_res_deg` de `&nuopc_atm` a muda sem recompilar, de 0,25° a 1°, ao mesmo tempo no cap da atmosfera, na malha de fluxo do mediador e na vegetação sintética (`grid_res_deg` continua a mudar só os arquivos de diagnóstico). Outra resolução muda os resultados e pede uma linha de base nova. O teste de 0,5° a 60 km está em `../escala-mpas/README.md`, seção 6.3.
 
 - **Memória no PET 0.** A exportação recebe ali só as caixas com células, no máximo cerca de 4 MB por campo a 60 km. Na versão anterior, eram 133 MB com 128 PETs e cerca de 1 GB com 1024.
 - **Refinar só a grade de troca não traz detalhe novo.** A malha de 120 km tem menos células (40 962) do que a grade de 1° tem caixas (64 800), e as caixas vazias já são preenchidas pelas vizinhas.
