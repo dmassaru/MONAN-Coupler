@@ -34,7 +34,7 @@
 !! Diagnósticos de depuração começam por "DIAG <grandeza> <ponto>" (por
 !! exemplo, "DIAG ice_fraction source"), para que se filtrem com grep.
 !!
-!! Diagnósticos caros (somas de bits, varreduras de campo) devem ser
+!! Diagnósticos de custo elevado (somas de bits, varreduras de campo) devem ser
 !! protegidos por log_debug_enabled(), para que não sejam nem calculados
 !! fora do nível de depuração.
 !!
@@ -137,7 +137,7 @@ contains
     call ESMF_LogWrite(REPORT_PREFIX//msg, ESMF_LOGMSG_INFO)
   end subroutine log_report
 
-  !> @brief Verdadeiro se log_level='debug'; protege diagnósticos caros.
+  !> @brief Verdadeiro se log_level='debug'; protege diagnósticos de custo elevado.
   logical function log_debug_enabled()
     log_debug_enabled = requested_level() >= LEVEL_DEBUG
   end function log_debug_enabled

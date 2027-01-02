@@ -4,9 +4,10 @@
 !!   config_read            exchange_res_deg (&nuopc_atm) dá o tamanho da grade:
 !!                          1 grau sem a chave, 720 x 360 com 0.5; um valor
 !!                          inválido é recusado e não muda o tamanho
-!!   bin_cells_local        numa grade de 0,5 grau, cada célula cai na caixa
+!!   cell_boxes_east0       numa grade de 0,5 grau, cada célula cai na caixa
 !!                          certa
-!!   fill_from_nearest_box  cada caixa vazia recebe a média das caixas com
+!!   nearest_map,
+!!   fill_from_map          cada caixa vazia recebe a média das caixas com
 !!                          célula à menor distância. O valor esperado vem de
 !!                          uma busca direta em toda a grade, com a distância
 !!                          calculada por vetores no espaço (search, abaixo), e
@@ -18,9 +19,8 @@
 program test_exchange_grid
   use ESMF, only: ESMF_KIND_R8
   use coupler_config_mod, only: config_read, cfg_exchange_nx, cfg_exchange_ny
-  use mpas_atm_types_mod, only: MPAS_RKIND
-  use mpas_cell_binning_mod, only: bin_cells_local
-  use mpas_nearest_fill_mod, only: fill_from_nearest_box
+  use mpas_cell_binning_mod, only: cell_boxes_east0
+  use mpas_nearest_fill_mod, only: nearest_map_t, nearest_map, fill_from_map
   implicit none
 
   integer, parameter :: R8 = ESMF_KIND_R8
@@ -72,18 +72,14 @@ contains
 
   !> Células em caixas conhecidas da grade de 0,5 grau.
   subroutine test_bin_half_degree()
-    real(R8) :: total(720, 360), cont(720, 360)
-    real(MPAS_RKIND) :: lon(4), lat(4), val(4)
+    integer :: box(4)
 
-    lon = real([0.25_R8, 0.75_R8, -0.25_R8, 180.1_R8] * PI / 180.0_R8, MPAS_RKIND)
-    lat = real([0.25_R8, 0.25_R8, 10.6_R8, 90.0_R8] * PI / 180.0_R8, MPAS_RKIND)
-    val = [1.0_MPAS_RKIND, 2.0_MPAS_RKIND, 3.0_MPAS_RKIND, 4.0_MPAS_RKIND]
-    call bin_cells_local(4, lon, lat, val, total, cont)
-    call check('bin 0,5: 0,25 e 0,75 grau em caixas vizinhas', &
-               same(total(1, 181), 1.0_R8) .and. same(total(2, 181), 2.0_R8))
-    call check('bin 0,5: longitude -0,25 na caixa 720', same(total(720, 202), 3.0_R8))
-    call check('bin 0,5: polo na linha 360', same(total(361, 360), 4.0_R8))
-    call check('bin 0,5: quatro células', same(sum(cont), 4.0_R8))
+    box = cell_boxes_east0([0.25_R8, 0.75_R8, -0.25_R8, 180.1_R8] * PI / 180.0_R8, &
+                           [0.25_R8, 0.25_R8, 10.6_R8, 90.0_R8] * PI / 180.0_R8, 720, 360)
+    call check('caixa 0,5: 0,25 e 0,75 grau em caixas vizinhas', &
+               box(1) == 180 * 720 + 1 .and. box(2) == 180 * 720 + 2)
+    call check('caixa 0,5: longitude -0,25 na caixa 720', box(3) == 201 * 720 + 720)
+    call check('caixa 0,5: polo na linha 360', box(4) == 359 * 720 + 361)
   end subroutine test_bin_half_degree
 
   !> Casos à mão: empate, caixa sem empate, costura e grade vazia.
@@ -93,22 +89,40 @@ contains
     integer :: n_pre, n_post
 
     buf = 0.0_R8;  cont = 0.0_R8
-    call fill_from_nearest_box(buf, cont, n_pre, n_post)
+    call fill(buf, cont, n_pre, n_post)
     call check('fill: grade vazia não muda', n_post == NX * NY .and. same(maxval(abs(buf)), 0.0_R8))
 
     ! linha 19 (junto ao equador): 1 na coluna 72, 5 na coluna 2, 9 na coluna 10
     buf(NX, 19) = 1.0_R8;  cont(NX, 19) = 1.0_R8
     buf(2, 19)   = 5.0_R8;  cont(2, 19)   = 2.0_R8
     buf(10, 19)  = 9.0_R8;  cont(10, 19)  = 1.0_R8
-    call fill_from_nearest_box(buf, cont, n_pre, n_post)
+    call fill(buf, cont, n_pre, n_post)
     call check('fill: contagem de caixas vazias', n_pre == NX * NY - 3 .and. n_post == 0)
     call check('fill: empate através da costura dá a média', same(buf(1, 19), 3.0_R8))
     call check('fill: sequência vazia, cada lado com o seu vizinho', &
                same(buf(5, 19), 5.0_R8) .and. same(buf(7, 19), 9.0_R8))
     call check('fill: no meio da sequência, a média', same(buf(6, 19), 7.0_R8))
-    call check('fill: caixa com célula não muda', same(buf(2, 19), 5.0_R8) .and. same(cont(2, 19), 2.0_R8))
-    call check('fill: caixa preenchida com contagem 0,5', same(cont(1, 19), 0.5_R8))
+    call check('fill: caixa com célula não muda', same(buf(2, 19), 5.0_R8))
   end subroutine test_fill_simple
+
+  !> Mapa e preenchimento de um campo; uma segunda coluna, com o dobro dos
+  !! valores, confere que os campos não se misturam.
+  subroutine fill(buf, cont, n_pre, n_post)
+    real(R8), intent(inout) :: buf(:,:)
+    real(R8), intent(in)    :: cont(:,:)
+    integer,  intent(out)   :: n_pre, n_post
+    type(nearest_map_t) :: map
+    real(R8) :: values(2, size(buf))
+
+    map = nearest_map(cont > 0.5_R8)
+    values(1, :) = reshape(buf, [size(buf)])
+    values(2, :) = 2.0_R8 * values(1, :)
+    call fill_from_map(map, values)
+    buf    = reshape(values(1, :), shape(buf))
+    n_pre  = count(cont < 0.5_R8)
+    n_post = n_pre - size(map%hole)
+    call check('fill: dois campos independentes', same(maxval(abs(values(2, :) - 2.0_R8*values(1, :))), 0.0_R8))
+  end subroutine fill
 
   !> Compara com a busca direta, numa grade de 72 x 36.
   subroutine test_fill_against_search(empty_fraction, name)
@@ -130,7 +144,7 @@ contains
         expected(i, j) = search(buf, cont > 0.5_R8, i, j)
       end do
     end do
-    call fill_from_nearest_box(buf, cont, n_pre, n_post)
+    call fill(buf, cont, n_pre, n_post)
     call check('fill: busca direta, '//name, maxval(abs(buf - expected)) < 1.0e-9_R8 .and. n_pre > 0)
   end subroutine test_fill_against_search
 

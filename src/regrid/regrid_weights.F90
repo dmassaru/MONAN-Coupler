@@ -5,7 +5,7 @@
 !! grave o formato SCRIP/ESMF (variáveis row, col e S de dimensão n_s):
 !! ESMF_RegridWeightGen, o MPASSIT, scripts próprios. Isso permite usar
 !! métodos que o ESMF não calcula durante a execução e reaproveitar pesos
-!! caros de calcular. Os índices seguem a numeração sequencial global das
+!! de cálculo demorado. Os índices seguem a numeração sequencial global das
 !! grades de origem e destino.
 !!
 !! INPE / CGCT / DIMNT, GT Acoplamento de Modelos.

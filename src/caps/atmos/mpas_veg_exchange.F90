@@ -3,10 +3,9 @@
 !!
 !! Os campos sintéticos passam pelo mesmo caminho dos campos reais do cap
 !! atmosférico, para que o custo medido seja o do acoplador:
-!!   ida    das células à grade do cap por state_set_field_1d (média por
-!!          caixa, com as comunicações de map_cells_to_regular_grid);
-!!   volta  da grade do cap às células por state_get_field_1d (campo reunido
-!!          no PET 0 e difundido a todos os PETs).
+!!   ida    das células à grade do cap por state_set_fields (média por caixa);
+!!   volta  da grade do cap às células por state_get_fields.
+!! Os campos de cada sentido vão todos numa só troca, como os do oceano.
 !! Na ida, cada campo leva um membro de atm_public, só lido. Na volta, os
 !! valores ficam num arranjo local, que é descartado: nada chega ao contorno
 !! do modelo (atm_bnd), e a física não muda com a vegetação ligada.
@@ -15,9 +14,10 @@
 
 module mpas_veg_exchange_mod
 
-  use ESMF,               only : ESMF_State, ESMF_SUCCESS
+  use ESMF,               only : ESMF_State
   use mpas_atm_types_mod, only : mpas_atm_public_type, MPAS_RKIND
-  use mpas_adapter_mod,   only : state_get_field_1d, state_set_field_1d
+  use mpas_adapter_mod,   only : state_get_fields, state_set_fields
+  use mpas_grid_exchange_mod, only : exchange_plan_t
   use cpl_fields_mod,     only : VEG_FIELDS_IN, VEG_FIELDS_OUT
   use coupler_utils_mod,  only : ChkErr, int_to_str
   use coupler_log_mod,    only : COMP_ATM, log_debug, log_debug_enabled
@@ -32,69 +32,55 @@ contains
   !> @brief Leva n_fields campos sintéticos das células ao exportState.
   !!
   !! @param[in]    atm_public   estado público do MONAN-A
+  !! @param[in]    plan         plano da troca (mpas_exchange_plan)
   !! @param[in]    n_fields     campos (os primeiros de VEG_FIELDS_IN)
   !! @param[inout] exportState  State de exportação do cap
   !! @param[out]   rc           ESMF_SUCCESS ou o código do erro
-  subroutine mpas_veg_export(atm_public, n_fields, exportState, rc)
+  subroutine mpas_veg_export(atm_public, plan, n_fields, exportState, rc)
     type(mpas_atm_public_type), intent(in)    :: atm_public
+    type(exchange_plan_t),      intent(in)    :: plan
     integer,                    intent(in)    :: n_fields
     type(ESMF_State),           intent(inout) :: exportState
     integer,                    intent(out)   :: rc
 
-    real(MPAS_RKIND), allocatable :: values(:)
-    integer :: k, n
+    real(MPAS_RKIND), allocatable :: values(:,:)
+    integer :: k
 
-    rc = ESMF_SUCCESS
-    n = owned_cells(atm_public)
-    allocate(values(n))
+    allocate(values(plan%n_cells, n_fields))
     do k = 1, n_fields
-      call sample_member(atm_public, k, values)
-      call state_set_field_1d(exportState, trim(VEG_FIELDS_IN(k)), n, values, rc, &
-                              atm_public%lonCell, atm_public%latCell)
-      if (ChkErr(rc, __LINE__, __FILE__)) return
+      call sample_member(atm_public, k, values(:, k))
     end do
+    call state_set_fields(exportState, VEG_FIELDS_IN(1:n_fields), plan, values, rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
   end subroutine mpas_veg_export
 
   !> @brief Traz n_fields campos sintéticos do importState às células e os
   !! descarta. Com log_level='debug', registra a faixa de cada um.
   !!
   !! @param[in]  importState  State de importação do cap
+  !! @param[in]  plan         plano da troca (mpas_exchange_plan)
   !! @param[in]  n_fields     campos (os primeiros de VEG_FIELDS_OUT)
-  !! @param[in]  atm_public   estado público do MONAN-A (células e coordenadas)
   !! @param[out] rc           ESMF_SUCCESS ou o código do erro
-  subroutine mpas_veg_import(importState, n_fields, atm_public, rc)
-    type(ESMF_State),           intent(in)  :: importState
-    integer,                    intent(in)  :: n_fields
-    type(mpas_atm_public_type), intent(in)  :: atm_public
-    integer,                    intent(out) :: rc
+  subroutine mpas_veg_import(importState, plan, n_fields, rc)
+    type(ESMF_State),      intent(in)  :: importState
+    type(exchange_plan_t), intent(in)  :: plan
+    integer,               intent(in)  :: n_fields
+    integer,               intent(out) :: rc
 
-    real(MPAS_RKIND), allocatable :: discarded(:)
+    real(MPAS_RKIND), allocatable :: discarded(:,:)
     character(len=64) :: range_text
-    integer :: k, n
+    integer :: k
 
-    rc = ESMF_SUCCESS
-    n = owned_cells(atm_public)
-    allocate(discarded(n))
+    allocate(discarded(plan%n_cells, n_fields), source=0.0_MPAS_RKIND)
+    call state_get_fields(importState, VEG_FIELDS_OUT(1:n_fields), plan, discarded, rc)
+    if (ChkErr(rc, __LINE__, __FILE__)) return
+    if (.not. log_debug_enabled() .or. plan%n_cells == 0) return
     do k = 1, n_fields
-      discarded = 0.0_MPAS_RKIND
-      call state_get_field_1d(importState, trim(VEG_FIELDS_OUT(k)), n, discarded, rc, &
-                              atm_public%lonCell, atm_public%latCell)
-      if (ChkErr(rc, __LINE__, __FILE__)) return
-      if (log_debug_enabled() .and. n > 0) then
-        write(range_text, '(2(1X,ES15.8))') minval(discarded), maxval(discarded)
-        call log_debug(COMP_ATM, 'vegetacao: '//trim(VEG_FIELDS_OUT(k))//' em '// &
-          int_to_str(n)//' celulas, min e max:'//trim(range_text))
-      end if
+      write(range_text, '(2(1X,ES15.8))') minval(discarded(:, k)), maxval(discarded(:, k))
+      call log_debug(COMP_ATM, 'vegetacao: '//trim(VEG_FIELDS_OUT(k))//' em '// &
+        int_to_str(plan%n_cells)//' celulas, min e max:'//trim(range_text))
     end do
   end subroutine mpas_veg_import
-
-  !> @brief Células próprias do PET, sem halo (todas, se o modelo não as informa).
-  !!
-  !! @param[in] atm_public  estado público do MONAN-A
-  pure integer function owned_cells(atm_public) result(n)
-    type(mpas_atm_public_type), intent(in) :: atm_public
-    n = merge(atm_public%nCellsSolve, atm_public%nCells, atm_public%nCellsSolve > 0)
-  end function owned_cells
 
   !> @brief Valores do k-ésimo campo sintético: um dos estados de superfície do
   !! MONAN-A, em rodízio; zero se o modelo não o fornece.

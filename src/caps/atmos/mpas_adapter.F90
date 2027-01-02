@@ -14,34 +14,35 @@
 !!   mpas_create_grid    grade ESMF do cap (ATM@atm_cap), por cpl_grids;
 !!   mpas_export         os 13 campos *_mpas, das células à grade do cap
 !!                       (troca 'cap' de ATM@mpas para ATM@atm_cap no mapa
-!!                       de acoplamento): state_set_field_1d, com a média por
-!!                       caixa de map_cells_to_regular_grid
-!!                       (mpas_cell_binning);
+!!                       de acoplamento): state_set_fields, com a média por
+!!                       caixa de cells_to_grid (mpas_grid_exchange);
 !!   mpas_import         os 7 campos do contorno oceânico, da grade do cap às
 !!                       células (troca 'cap' de ATM@atm_cap para ATM@mpas):
-!!                       state_get_field_1d, cada célula com o valor da caixa
+!!                       state_get_fields, cada célula com o valor da caixa
 !!                       que a contém (caixa do centro);
-!!                       (state_set_field_1d e state_get_field_1d servem
+!!                       (state_set_fields e state_get_fields servem
 !!                       também aos campos sintéticos da vegetação, em
 !!                       mpas_veg_exchange.F90)
+!!   mpas_exchange_plan  o que a troca entre células e grade calcula uma vez
+!!                       só, na inicialização;
 !!   state_diagnose      diagnóstico dos campos de um State no log;
 !!   find_local_field    busca do campo no State e verificações antes de
 !!                       acessar os dados.
 !! Os nomes dos campos estão escritos aqui; tests/unit/test_cpl_map.F90
 !! confere que as trocas 'cap' do mapa são as exportações e as importações
-!! do MONAN-A. O diagnóstico NetCDF fica em mpas_cap_netcdf.F90, e a média
-!! das células por caixa da grade regular, em mpas_cell_binning.F90.
+!! do MONAN-A. O diagnóstico NetCDF fica em mpas_cap_netcdf.F90, e a troca
+!! entre as células e a grade regular, em mpas_grid_exchange.F90.
 
 module mpas_adapter_mod
 
   use ESMF
-  use coupler_constants_mod, only : RAD2DEG, FILL_VALUE_R8
   use mpas_atm_types_mod, only : mpas_atm_public_type,   &
                                   atm_ocean_boundary_type, &
                                   MPAS_RKIND
   use coupler_utils_mod, only : ChkErr, int_to_str
-  use coupler_log_mod, only : COMP_ATM, log_info, log_warning, log_debug
-  use cpl_grids_mod, only : cpl_latlon_grid, ORIGIN_WEST180, index_trunc, lon_m180to180_floor
+  use coupler_log_mod, only : COMP_ATM, log_info, log_warning, log_error, log_debug, &
+                                  log_debug_enabled
+  use cpl_grids_mod, only : cpl_latlon_grid, ORIGIN_WEST180
   ! cfg_zorl_default e cfg_sst_default: valores de reserva de mpas_import
   ! para rugosidade e SST inválidas (ver fill_invalid_sst).
   use coupler_config_mod, only : cfg_exchange_nx, cfg_exchange_ny, &
@@ -50,12 +51,13 @@ module mpas_adapter_mod
                                    cfg_write_import_diag,     &
                                    cfg_import_diag_dir,       &
                                    cfg_grid_res_deg
-  ! netcdf_push_raw_field captura dado MPAS ANTES de state_set_field_1d
+  ! netcdf_push_raw_field captura dado MPAS ANTES da média por caixa
   use mpas_cap_netcdf_mod, only: netcdf_push_raw_field,     &
                                   mpas_diag_export_t
   use mpas_import_diag_mod, only: write_mpas_import_diag,   &
                                   mpas_import_diag_clock_t
-  use mpas_cell_binning_mod, only: map_cells_to_regular_grid
+  use mpas_grid_exchange_mod, only: exchange_plan_t, exchange_plan_create, &
+                                  cells_to_grid, grid_to_cells
   implicit none
   private
 
@@ -63,9 +65,27 @@ module mpas_adapter_mod
   public :: mpas_export
   public :: mpas_create_grid
   public :: state_diagnose
-  public :: state_get_field_1d, state_set_field_1d
+  public :: mpas_exchange_plan, owned_cells
+  public :: state_get_fields, state_set_fields
 
   character(len=*), parameter :: u_FILE_u = __FILE__
+
+  integer, parameter :: R8 = ESMF_KIND_R8
+
+  !> Porção local de um campo do cap.
+  type :: field_pointer_t
+    real(R8), pointer :: values(:,:) => null()
+  end type field_pointer_t
+
+  !> Campos de um State que podem ser acessados, entre os pedidos.
+  type :: field_group_t
+    integer, allocatable :: requested(:)         !< posição de cada um na lista pedida
+    type(field_pointer_t), allocatable :: field(:)
+  end type field_group_t
+
+  !> Coluna de cada campo do contorno importado do mediador.
+  integer, parameter :: I_SST = 1, I_ICE = 2, I_UOCN = 3, I_VOCN = 4, I_ZORL = 5, &
+                        I_ALB = 6, I_OMASK = 7, N_IMPORTED = 7
 
 contains
 
@@ -81,22 +101,20 @@ contains
   !!   So_v      -> atm_bnd%vocn          Corrente merid [m/s] do MOM6 v_surf
   !!   Sf_zorl   -> atm_bnd%zorl          Rugosidade [m]       Charnock+Smith MED
   !!
-  !! Sf_zorl chega no importState MPAS em rank-1 (malha Voronoi, via
-  !! conector MED->MPAS), e a decomposição OCN local do PET (nCells_OCN)
-  !! difere da decomposição MPAS (nCells_MPAS). A cópia posicional do ramo
-  !! rank-1 de state_get_field_1d cobre só nCells_OCN células; por isso zorl
-  !! é preenchido antes com cfg_zorl_default, e as células não cobertas
-  !! ficam com esse valor (0.01 m), em vez de zero (que o corte levaria a
-  !! 1e-5 m).
+  !! Os sete campos vêm juntos, numa só troca (receive_boundary); depois cada
+  !! um passa pelos seus limites físicos. A célula num ponto sem valor válido
+  !! (terra, ou sem cobertura da interpolação) mantém o que tinha: o valor de
+  !! reserva de zorl, alb e omask, ou o do passo anterior nos demais.
   !!
-  !! Robustez: state_get_field_1d retorna rc=SUCCESS quando o campo não
+  !! Robustez: state_get_fields retorna rc=SUCCESS quando o campo não
   !! está presente (apenas registra info no log ESMF). Isso permite usar
   !! este cap tanto com o acoplamento completo quanto em modos de teste com
   !! subconjunto de campos.
-  subroutine mpas_import(diag_clock, importState, atm_bnd, nCells, rc, lonCell, latCell)
+  subroutine mpas_import(diag_clock, importState, atm_bnd, plan, nCells, rc, lonCell, latCell)
     type(mpas_import_diag_clock_t), intent(inout) :: diag_clock !< relógio do diagnóstico de importação
     type(ESMF_State),              intent(in)    :: importState
     type(atm_ocean_boundary_type), intent(inout) :: atm_bnd
+    type(exchange_plan_t),         intent(in)    :: plan        !< plano da troca (mpas_exchange_plan)
     integer,                       intent(in)    :: nCells
     integer,                       intent(inout) :: rc
     real(MPAS_RKIND), optional,    intent(in)    :: lonCell(:)  !< lon células [rad, 0..2pi]
@@ -110,14 +128,13 @@ contains
 
     rc = ESMF_SUCCESS
 
-    ! Temperatura de pele composta [K]: 'Sx_tsfc' (composta por Si_ifrac
-    ! com Si_t_sis2), e não 'So_t' (SST pura, consumida só pelo SIS2 para o
-    ! fluxo de calor basal do gelo). As coordenadas permitem o mapeamento
-    ! geográfico.
-    call state_get_field_1d(importState, 'Sx_tsfc', nCells, atm_bnd%sst, rc, &
-                            lonCell, latCell)
+    call receive_boundary(importState, plan, atm_bnd, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
 
+    ! Temperatura de pele composta [K]: 'Sx_tsfc' (composta por Si_ifrac
+    ! com Si_t_sis2), e não 'So_t' (SST pura, consumida só pelo SIS2 para o
+    ! fluxo de calor basal do gelo).
+    !
     ! A SST vai DIRETAMENTE para skintemp_field/sst_field antes de core_run
     ! (mpas_atm_model.F90::inject_ocean_cells). Uma célula Voronoi perto de
     ! uma região sem mapeamento válido no regrid grade regular->Voronoi (por
@@ -143,9 +160,6 @@ contains
     ! físico em [0,1] é defensivo: o regrid bilinear pode extrapolar
     ! levemente fora do intervalo (tipicamente +/- 0.02 nas fronteiras
     ! gelo/água).
-    call state_get_field_1d(importState, 'Si_ifrac', nCells, &
-                            atm_bnd%ice_fraction, rc, lonCell, latCell)
-    if (ChkErr(rc, __LINE__, u_FILE_u)) return
     if (allocated(atm_bnd%ice_fraction)) then
       where (atm_bnd%ice_fraction < 0.0_MPAS_RKIND) &
         atm_bnd%ice_fraction = 0.0_MPAS_RKIND
@@ -177,9 +191,6 @@ contains
     ! Erro típico se ignorado: < 1% em oceano calmo, até 15% em correntes
     ! fortes (Kuroshio, Brasil, Agulhas, ACC).
     if (allocated(atm_bnd%uocn)) then
-      call state_get_field_1d(importState, 'So_u', nCells, atm_bnd%uocn, rc, &
-                              lonCell, latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
       ! Clamp físico: correntes superficiais oceânicas raramente > 3 m/s
       ! (recorde mundial Gulf Stream ~2.5 m/s; ACC ~1.5 m/s).
       where (abs(atm_bnd%uocn) > 5.0_MPAS_RKIND) atm_bnd%uocn = 0.0_MPAS_RKIND
@@ -188,9 +199,6 @@ contains
 
     ! Corrente oceânica meridional So_v [m/s]
     if (allocated(atm_bnd%vocn)) then
-      call state_get_field_1d(importState, 'So_v', nCells, atm_bnd%vocn, rc, &
-                              lonCell, latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
       where (abs(atm_bnd%vocn) > 5.0_MPAS_RKIND) atm_bnd%vocn = 0.0_MPAS_RKIND
       where (atm_bnd%vocn /= atm_bnd%vocn)       atm_bnd%vocn = 0.0_MPAS_RKIND
     end if
@@ -204,14 +212,6 @@ contains
     !   Z0_MIN = 1e-5 m  (rugosidade molecular mínima do ar)
     !   Z0_MAX = 0.1 m   (limite superior; além disso, spray de categoria 5+)
     if (allocated(atm_bnd%zorl)) then
-      ! Preenche com cfg_zorl_default antes de state_get_field_1d: o ramo
-      ! rank-1 preserva o valor inicial de data() nas células sem
-      ! mapeamento geográfico (quando nCells_OCN < nCells_MPAS no PET), que
-      ! de outro modo ficariam com lixo de memória ou zero.
-      atm_bnd%zorl = real(cfg_zorl_default, MPAS_RKIND)
-      call state_get_field_1d(importState, 'Sf_zorl', nCells, atm_bnd%zorl, rc, &
-                              lonCell, latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
       ! Clamps físicos [Z0_MIN, Z0_MAX]
       where (atm_bnd%zorl < 1.0e-5_MPAS_RKIND) atm_bnd%zorl = 1.0e-5_MPAS_RKIND
       where (atm_bnd%zorl > 0.1_MPAS_RKIND)    atm_bnd%zorl = 0.1_MPAS_RKIND
@@ -228,10 +228,6 @@ contains
     ! mpas_atm_model.F90, que confere se o NOAH LSM sobrescreve o valor
     ! depois de core_run).
     if (allocated(atm_bnd%alb)) then
-      atm_bnd%alb = 0.08_MPAS_RKIND   ! default água aberta, mesmo padrão de zorl acima
-      call state_get_field_1d(importState, 'Sf_albedo', nCells, atm_bnd%alb, rc, &
-                              lonCell, latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
       ! Clamps físicos [0,1] + NaN guard
       where (atm_bnd%alb < 0.0_MPAS_RKIND) atm_bnd%alb = 0.08_MPAS_RKIND
       where (atm_bnd%alb > 1.0_MPAS_RKIND) atm_bnd%alb = 1.0_MPAS_RKIND
@@ -249,10 +245,6 @@ contains
     ! Este campo NÃO alimenta a física do MONAN-A: o modelo tem a própria
     ! landmask, e sobrepor a do oceano seria mudar o modelo, não diagnostica-lo.
     if (allocated(atm_bnd%omask)) then
-      atm_bnd%omask = 1.0_MPAS_RKIND   ! default tudo oceano, mesmo padrão de zorl/alb
-      call state_get_field_1d(importState, 'Sx_omask', nCells, atm_bnd%omask, rc, &
-                              lonCell, latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
       ! Corte em [0,1] e guarda de NaN. Célula sem mapeamento geográfico
       ! mantém 1,0 (oceano): na dúvida, não mascara, para não apagar dado
       ! bom.
@@ -277,6 +269,67 @@ contains
     end if
   end subroutine mpas_import
 
+  !> @brief Traz os campos do contorno do importState para atm_bnd, numa só troca.
+  !!
+  !! zorl, alb e omask partem do valor de reserva em todas as células, halo
+  !! incluído. Membro não alocado é ignorado.
+  !!
+  !! @param[in]    importState  State de importação do cap
+  !! @param[in]    plan         plano da troca
+  !! @param[inout] atm_bnd      contorno importado
+  !! @param[out]   rc           ESMF_SUCCESS ou o código do erro
+  subroutine receive_boundary(importState, plan, atm_bnd, rc)
+    type(ESMF_State),              intent(in)    :: importState
+    type(exchange_plan_t),         intent(in)    :: plan
+    type(atm_ocean_boundary_type), intent(inout) :: atm_bnd
+    integer,                       intent(out)   :: rc
+
+    character(len=16) :: names(N_IMPORTED)
+    real(MPAS_RKIND), allocatable :: cells(:,:)
+
+    if (allocated(atm_bnd%zorl))  atm_bnd%zorl  = real(cfg_zorl_default, MPAS_RKIND)
+    if (allocated(atm_bnd%alb))   atm_bnd%alb   = 0.08_MPAS_RKIND   ! água aberta
+    if (allocated(atm_bnd%omask)) atm_bnd%omask = 1.0_MPAS_RKIND    ! oceano
+
+    allocate(cells(plan%n_cells, N_IMPORTED), source=0.0_MPAS_RKIND)
+    call add_import('Sx_tsfc',   atm_bnd%sst,          names(I_SST),   cells(:, I_SST))
+    call add_import('Si_ifrac',  atm_bnd%ice_fraction, names(I_ICE),   cells(:, I_ICE))
+    call add_import('So_u',      atm_bnd%uocn,         names(I_UOCN),  cells(:, I_UOCN))
+    call add_import('So_v',      atm_bnd%vocn,         names(I_VOCN),  cells(:, I_VOCN))
+    call add_import('Sf_zorl',   atm_bnd%zorl,         names(I_ZORL),  cells(:, I_ZORL))
+    call add_import('Sf_albedo', atm_bnd%alb,          names(I_ALB),   cells(:, I_ALB))
+    call add_import('Sx_omask',  atm_bnd%omask,        names(I_OMASK), cells(:, I_OMASK))
+
+    call state_get_fields(importState, names, plan, cells, rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+
+    call column_to_member(cells(:, I_SST),   atm_bnd%sst)
+    call column_to_member(cells(:, I_ICE),   atm_bnd%ice_fraction)
+    call column_to_member(cells(:, I_UOCN),  atm_bnd%uocn)
+    call column_to_member(cells(:, I_VOCN),  atm_bnd%vocn)
+    call column_to_member(cells(:, I_ZORL),  atm_bnd%zorl)
+    call column_to_member(cells(:, I_ALB),   atm_bnd%alb)
+    call column_to_member(cells(:, I_OMASK), atm_bnd%omask)
+  end subroutine receive_boundary
+
+  !> @brief Nome e valores atuais, nas células próprias, de um membro a importar.
+  !! Membro não alocado: a coluna fica como está.
+  pure subroutine add_import(fname, member, name, column)
+    character(len=*),              intent(in)    :: fname
+    real(MPAS_RKIND), allocatable, intent(in)    :: member(:)
+    character(len=*),              intent(out)   :: name
+    real(MPAS_RKIND),              intent(inout) :: column(:)
+    name = fname
+    if (allocated(member)) column = member(1:size(column))
+  end subroutine add_import
+
+  !> @brief Copia a coluna para as células próprias de um membro, se alocado.
+  pure subroutine column_to_member(column, member)
+    real(MPAS_RKIND),              intent(in)    :: column(:)
+    real(MPAS_RKIND), allocatable, intent(inout) :: member(:)
+    if (allocated(member)) member(1:size(column)) = column
+  end subroutine column_to_member
+
   !> @brief Substitui a SST inválida (fora de 270 K a 310 K, ou NaN) por um valor de reserva.
   !!
   !! O valor de reserva vai de cfg_sst_default no equador a T_FILL_POLAR no
@@ -297,7 +350,7 @@ contains
     real(MPAS_RKIND) :: t_fill_tropical
     integer :: n
     ! Usa nCells (a mesma contagem de lonCell/latCell nas chamadas de
-    ! state_get_field_1d de mpas_import), e não size(atm_bnd%sst): atm_bnd%sst
+    ! mpas_import), e não size(atm_bnd%sst): atm_bnd%sst
     ! pode ser maior que latCell/lonCell (células de halo), e usar o tamanho
     ! dele causa 'Array bound mismatch'.
     n = nCells
@@ -346,82 +399,80 @@ contains
   !! Campos não associados (pool diag_physics inativo ou nome ausente no
   !! Registry.xml) são silenciosamente ignorados.
   !!
-  !! @param[inout] diag  gravador monan_export_*.nc do cap: guarda os campos
-  !!                     MPAS locais para export_write_netcdf
-  subroutine mpas_export(diag, atm_public, exportState, rc)
+  !! @param[inout] diag         gravador monan_export_*.nc do cap: guarda os
+  !!                            campos MPAS locais para export_write_netcdf
+  !! @param[in]    atm_public   estado público do MONAN-A
+  !! @param[in]    plan         plano da troca (mpas_exchange_plan)
+  !! @param[inout] exportState  State de exportação do cap
+  !! @param[inout] rc           ESMF_SUCCESS ou o código do erro
+  subroutine mpas_export(diag, atm_public, plan, exportState, rc)
     type(mpas_diag_export_t),   intent(inout) :: diag
     type(mpas_atm_public_type), intent(in)    :: atm_public
+    type(exchange_plan_t),      intent(in)    :: plan
     type(ESMF_State),           intent(inout) :: exportState
     integer,                    intent(inout) :: rc
 
-    integer :: n
+    integer, parameter :: N_EXPORTED = 13
+    character(len=16) :: names(N_EXPORTED)
+    real(MPAS_RKIND), allocatable :: cells(:,:)
+    integer :: n_fields
     type(ESMF_VM) :: vm
     character(len=*), parameter :: subname = 'mpas_export'
 
-    rc = ESMF_SUCCESS
-    call ESMF_VMGetCurrent(vm, rc=rc); if (rc /= ESMF_SUCCESS) rc = ESMF_SUCCESS
+    call ESMF_VMGetCurrent(vm, rc=rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
 
-    ! usar nCellsSolve (células próprias, sem halos)
-    n  = merge(atm_public%nCellsSolve, atm_public%nCells, atm_public%nCellsSolve > 0)
-
-    ! Para cada campo: netcdf_push_raw_field guarda o dado MPAS ANTES de
-    ! state_set_field_1d, o que garante a correspondência dado(k) ↔
-    ! diag%lon_local(k) em voronoi_accum_local (export_mpas_member).
-    call export_mpas_member(diag, exportState, 'Sa_pslv_mpas',   atm_public%pslv, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Sa_tbot_mpas',   atm_public%t2m, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Sa_u10m_mpas',   atm_public%u10, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Sa_v10m_mpas',   atm_public%v10, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_swdn_mpas', atm_public%swdn_sfc, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_lwdn_mpas', atm_public%lwdn_sfc, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_rain_mpas', atm_public%prec_rain, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Sa_shum_mpas',   atm_public%q2m, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_snow_mpas', atm_public%prec_snow, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
+    allocate(cells(plan%n_cells, N_EXPORTED))
+    n_fields = 0
+    call add_member('Sa_pslv_mpas',   atm_public%pslv,      diag, vm, names, cells, n_fields)
+    call add_member('Sa_tbot_mpas',   atm_public%t2m,       diag, vm, names, cells, n_fields)
+    call add_member('Sa_u10m_mpas',   atm_public%u10,       diag, vm, names, cells, n_fields)
+    call add_member('Sa_v10m_mpas',   atm_public%v10,       diag, vm, names, cells, n_fields)
+    call add_member('Faxa_swdn_mpas', atm_public%swdn_sfc,  diag, vm, names, cells, n_fields)
+    call add_member('Faxa_lwdn_mpas', atm_public%lwdn_sfc,  diag, vm, names, cells, n_fields)
+    call add_member('Faxa_rain_mpas', atm_public%prec_rain, diag, vm, names, cells, n_fields)
+    call add_member('Sa_shum_mpas',   atm_public%q2m,       diag, vm, names, cells, n_fields)
+    call add_member('Faxa_snow_mpas', atm_public%prec_snow, diag, vm, names, cells, n_fields)
     ! fluxos nativos do PBL (ver docstring)
-    call export_mpas_member(diag, exportState, 'Faxa_sen_mpas',  atm_public%shflx, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_lat_mpas',  atm_public%lhflx, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_taux_mpas', atm_public%taux_sfc, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
-    call export_mpas_member(diag, exportState, 'Faxa_tauy_mpas', atm_public%tauy_sfc, n, vm, atm_public, rc)
-    if (rc /= ESMF_SUCCESS) return
+    call add_member('Faxa_sen_mpas',  atm_public%shflx,     diag, vm, names, cells, n_fields)
+    call add_member('Faxa_lat_mpas',  atm_public%lhflx,     diag, vm, names, cells, n_fields)
+    call add_member('Faxa_taux_mpas', atm_public%taux_sfc,  diag, vm, names, cells, n_fields)
+    call add_member('Faxa_tauy_mpas', atm_public%tauy_sfc,  diag, vm, names, cells, n_fields)
+
+    call state_set_fields(exportState, names(1:n_fields), plan, cells(:, 1:n_fields), rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
     call log_debug(COMP_ATM, subname//': exportacao concluida')
 
   end subroutine mpas_export
 
-  !> @brief Exporta um membro de atm_public, se associado: guarda o dado MPAS local
-  !! no gravador (netcdf_push_raw_field, cujo código de retorno é ignorado)
-  !! e o leva ao campo fname do exportState (state_set_field_1d). Membro
-  !! não associado é ignorado sem erro.
+  !> @brief Acrescenta um membro de atm_public, se associado, aos campos a
+  !! exportar, e guarda o dado MPAS local no gravador (netcdf_push_raw_field,
+  !! cujo código de retorno é ignorado). Membro não associado é ignorado sem
+  !! erro.
   !!
-  !! @param[inout] rc  ESMF_SUCCESS, ou a falha de state_set_field_1d
-  subroutine export_mpas_member(diag, exportState, fname, member, n, vm, atm_public, rc)
-    type(mpas_diag_export_t),   intent(inout) :: diag
-    type(ESMF_State),           intent(inout) :: exportState
-    character(len=*),           intent(in)    :: fname
-    real(MPAS_RKIND), pointer,  intent(in)    :: member(:)
-    integer,                    intent(in)    :: n
-    type(ESMF_VM),              intent(in)    :: vm
-    type(mpas_atm_public_type), intent(in)    :: atm_public
-    integer,                    intent(inout) :: rc
+  !! @param[in]    fname     nome do campo no exportState
+  !! @param[in]    member    valores nas células
+  !! @param[inout] diag      gravador monan_export_*.nc
+  !! @param[in]    vm        VM do componente
+  !! @param[inout] names     nomes dos campos a exportar
+  !! @param[inout] cells     valores (célula própria, campo)
+  !! @param[inout] n_fields  campos já acrescentados
+  subroutine add_member(fname, member, diag, vm, names, cells, n_fields)
+    character(len=*),          intent(in)    :: fname
+    real(MPAS_RKIND), pointer, intent(in)    :: member(:)
+    type(mpas_diag_export_t),  intent(inout) :: diag
+    type(ESMF_VM),             intent(in)    :: vm
+    character(len=*),          intent(inout) :: names(:)
+    real(MPAS_RKIND),          intent(inout) :: cells(:,:)
+    integer,                   intent(inout) :: n_fields
+    integer :: rc
 
-    if (associated(member)) then
-      call netcdf_push_raw_field(diag, fname, member, n, vm, rc)
-      rc = ESMF_SUCCESS
-      call state_set_field_1d(exportState, fname, n, member, rc, &
-           atm_public%lonCell, atm_public%latCell)
-      if (ChkErr(rc, __LINE__, u_FILE_u)) return
-    end if
-  end subroutine export_mpas_member
+    if (.not. associated(member)) return
+    call netcdf_push_raw_field(diag, fname, member, size(cells, 1), vm, rc)
+    n_fields = n_fields + 1
+    names(n_fields)    = fname
+    cells(:, n_fields) = member(1:size(cells, 1))
+  end subroutine add_member
 
   !> @brief Cria a ESMF_Grid regular do cap MPAS (exchange_res_deg de &nuopc_atm:
   !! 360x180 com o padrão de 1 grau).
@@ -461,6 +512,43 @@ contains
                   int_to_str(cfg_exchange_ny)//' criada')
 
   end subroutine mpas_create_grid
+
+  !> @brief Células próprias do PET, sem halo (todas, se o modelo não as informa).
+  !!
+  !! @param[in] atm_public  estado público do MONAN-A
+  pure integer function owned_cells(atm_public) result(n)
+    type(mpas_atm_public_type), intent(in) :: atm_public
+    n = merge(atm_public%nCellsSolve, atm_public%nCells, atm_public%nCellsSolve > 0)
+  end function owned_cells
+
+  !> @brief Calcula o plano da troca entre as células e a grade do cap. Coletiva;
+  !! chamada uma vez, com as coordenadas das células prontas.
+  !!
+  !! @param[in]  grid        grade do cap (mpas_create_grid)
+  !! @param[in]  atm_public  estado público do MONAN-A
+  !! @param[out] plan        plano
+  !! @param[out] rc          ESMF_SUCCESS ou o código do erro
+  subroutine mpas_exchange_plan(grid, atm_public, plan, rc)
+    type(ESMF_Grid),            intent(in)  :: grid
+    type(mpas_atm_public_type), intent(in)  :: atm_public
+    type(exchange_plan_t),      intent(out) :: plan
+    integer,                    intent(out) :: rc
+
+    type(ESMF_VM) :: vm
+    integer :: comm, lower(2), n, upper(2)
+
+    call ESMF_VMGetCurrent(vm, rc=rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    call ESMF_VMGet(vm, mpiCommunicator=comm, rc=rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    call ESMF_GridGet(grid, staggerloc=ESMF_STAGGERLOC_CENTER, localDE=0, &
+                      exclusiveLBound=lower, exclusiveUBound=upper, rc=rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    n = owned_cells(atm_public)
+    call exchange_plan_create(plan, comm, cfg_exchange_nx, cfg_exchange_ny, &
+                              real(atm_public%lonCell(1:n), R8), real(atm_public%latCell(1:n), R8), &
+                              lower, upper)
+  end subroutine mpas_exchange_plan
 
   !> @brief Escreve estatísticas dos campos do estado no log ESMF.
   !!
@@ -532,160 +620,149 @@ contains
 
   ! Acesso a um campo; usado também por mpas_veg_exchange
 
-  !> @brief Copia campo do ESMF_State para array Fortran 1D (células MPAS).
-  !!
-  !! Campo rank-1: copia posicional das primeiras células, sem alterar o
-  !! resto de data(). Campo rank-2 (ESMF_Grid do cap): o campo completo é
-  !! reunido no PET 0 (ESMF_FieldGather) e difundido a todos os PETs
-  !! (ESMF_VMBroadcast), porque a malha MPAS e a grade do cap tem
-  !! decomposições independentes; com lon_rad/lat_rad presentes, cada célula
-  !! MPAS recebe o ponto da grade que contém sua posição geográfica; sem as
-  !! coordenadas, a copia segue a ordem global linear.
-  subroutine state_get_field_1d(state, fldname, n, data, rc, lon_rad, lat_rad)
-    type(ESMF_State),  intent(in)    :: state
-    character(len=*),  intent(in)    :: fldname
-    integer,           intent(in)    :: n
-    real(MPAS_RKIND),  intent(inout) :: data(n)
-    integer,           intent(out)   :: rc
-    real(MPAS_RKIND),  intent(in), optional :: lon_rad(:)  !< lon células MPAS [rad, 0..2π]
-    real(MPAS_RKIND),  intent(in), optional :: lat_rad(:)  !< lat células MPAS [rad, -π/2..π/2]
-
-    type(ESMF_Field)             :: field
-    real(ESMF_KIND_R8), pointer  :: fptr1d(:)
-    integer :: n_esmf, fld_rank
-    character(len=*), parameter  :: subname = 'state_get_field_1d'
-    logical :: found
-        real(ESMF_KIND_R8), parameter :: FILL_THR = 1.0e19_ESMF_KIND_R8
-        real(ESMF_KIND_R8), allocatable :: buf2d(:,:)
-        real(ESMF_KIND_R8), allocatable :: buf1d(:)
-        type(ESMF_VM) :: vm_l
-        integer :: localPet_l
-        integer :: icell
-        integer :: ig
-        integer :: jg
-        integer :: nx
-        integer :: ny
-        real(ESMF_KIND_R8) :: dlon
-        real(ESMF_KIND_R8) :: dlat
-        real(ESMF_KIND_R8) :: lon_d
-        real(ESMF_KIND_R8) :: lat_d
-        real(ESMF_KIND_R8) :: val
-
-    rc = ESMF_SUCCESS
-    nullify(fptr1d)
-
-    call find_local_field(state, fldname, subname, field, fld_rank, found)
-    if (.not. found) return
-
-    if (fld_rank == 1) then
-      ! Campo rank-1: ESMF_Mesh ou ESMF_Grid 1D
-      ! o campo rank-1 pode ter decomposição diferente
-      ! da malha MPAS local. Exemplo: Sf_zorl chega na malha Voronoi via
-      ! conector MED→MPAS, mas o PET OCN tem nCells_OCN ≠ nCells_MPAS.
-      ! Cópia posicional (i-ésimo OCN → i-ésima MPAS) é geograficamente
-      ! incorreta e zeraria as células não cobertas, sobrepondo o default.
-      ! Por isso: copiar apenas o mínimo necessário e NÃO alterar o restante
-      ! de data(): mantém cfg_zorl_default (ou valor já inicializado)
-      ! nas células sem mapeamento. O padrão 0.01 m é preferível a 0.0 m
-      ! (que seria clampeado para 1e-5 m, valor fisicamente irreal).
-      call ESMF_FieldGet(field, farrayPtr=fptr1d, rc=rc)
-      if (rc /= ESMF_SUCCESS .or. .not. associated(fptr1d)) then
-        rc = ESMF_SUCCESS; return
-      end if
-      n_esmf = min(size(fptr1d), n)
-      data(1:n_esmf) = real(fptr1d(1:n_esmf), MPAS_RKIND)
-      ! data(n_esmf+1:n) mantido inalterado: preserva valor inicial
-      nullify(fptr1d)
-    else
-      ! Campo rank-2: ESMF_Grid regular do cap (INDEX_GLOBAL)
-      !
-      ! Por que reunir o campo inteiro
-      ! Ler fptr2d(ig,jg) só quando o ponto de grade global (ig,jg) pertence ao
-      ! tile LOCAL deste PET não basta: a malha MPAS (que CONSOME o dado) e a
-      ! grade do cap (que o PRODUZ) têm decomposições MPI INDEPENDENTES, e a
-      ! maioria das células MPAS precisa de um ponto de grade de OUTRO PET.
-      ! Sem isso, essas células ficariam no valor padrão de data() (So_t ≈ 298 K
-      ! e Sf_zorl ≈ 0,01 m em quase todo o globo).
-      !
-      ! Solução: reunir o campo COMPLETO no PET 0 (ESMF_FieldGather) e
-      ! difundi-lo a todos os PETs (ESMF_VMBroadcast). Com a cópia global
-      ! disponível localmente, cada PET mapeia QUALQUER célula MPAS para o
-      ! ponto de grade correto. Custo: 1 gather + 1 broadcast de NLON·NLAT
-      ! reais R8 (~0,5 MB com 1 grau) por campo/passo; desprezível frente ao MPAS.
-      !
-      ! Segurança coletiva: FieldGather/VMBroadcast são coletivas; todos os
-      ! PETs devem alcançá-las. mpas_create_grid usa regDecomp que cobre
-      ! petCount, garantindo ≥1 DE por PET; logo o guard (localDeCount==0)
-      ! acima não dispara para estes campos e não há risco de deadlock.
-
-        call ESMF_VMGetCurrent(vm_l, rc=rc)
-        if (rc /= ESMF_SUCCESS) then; rc = ESMF_SUCCESS; return; end if
-        call ESMF_VMGet(vm_l, localPet=localPet_l, rc=rc)
-        if (rc /= ESMF_SUCCESS) then; rc = ESMF_SUCCESS; return; end if
-
-        nx   = cfg_exchange_nx
-        ny   = cfg_exchange_ny
-        dlon = 360.0_ESMF_KIND_R8 / nx
-        dlat = 180.0_ESMF_KIND_R8 / ny
-
-        ! 1) Reunir o campo distribuído (ordem de índice global) no PET 0.
-        allocate(buf2d(nx, ny))
-        buf2d = FILL_VALUE_R8
-        call ESMF_FieldGather(field, farray=buf2d, rootPet=0, rc=rc)
-        if (rc /= ESMF_SUCCESS) then
-          deallocate(buf2d); rc = ESMF_SUCCESS; return
-        end if
-
-        ! 2) Difundir a cópia global a todos os PETs (buffer contíguo 1-D).
-        allocate(buf1d(nx*ny))
-        if (localPet_l == 0) buf1d = reshape(buf2d, [nx*ny])
-        call ESMF_VMBroadcast(vm_l, buf1d, nx*ny, 0, rc=rc)
-        if (rc /= ESMF_SUCCESS) then
-          deallocate(buf2d, buf1d); rc = ESMF_SUCCESS; return
-        end if
-        buf2d = reshape(buf1d, [nx, ny])
-
-        ! 3) Mapeamento geográfico nearest-neighbor para TODAS as células MPAS.
-        if (have_cell_coords(n, lon_rad, lat_rad)) then
-          do icell = 1, n
-            lon_d = real(lon_rad(icell), ESMF_KIND_R8) * RAD2DEG
-            lat_d = real(lat_rad(icell), ESMF_KIND_R8) * RAD2DEG
-            ! Convenção de longitude da grade
-            ! A grade do cap é criada em mpas_create_grid com longitudes de CENTRO
-            ! coordX(ig) = -180 + (ig - 0.5)*dlon, ou seja, com 1 grau, ig=1 ↔ -179,5° e
-            ! ig=360 ↔ +179,5°: convenção [-180, +180).
-            ! Normalizar lon_d para [0, 360) e fazer ig = int(lon_d/dlon)+1
-            ! deslocaria TODA a atribuição em 180° (dado do Atlântico no índice do
-            ! Pacífico). Por isso lon é normalizada para [-180, +180) e indexada na
-            ! mesma origem da grade.
-            lon_d = lon_m180to180_floor(lon_d)        ! → [-180, +180)
-            ig = index_trunc(lon_d + 180.0_ESMF_KIND_R8, dlon, nx)
-            jg = index_trunc(lat_d +    90.0_ESMF_KIND_R8, dlat, ny)
-            val = buf2d(ig, jg)
-            ! Só sobrescreve com valor VÁLIDO (oceano). Pontos de fill (terra,
-            ! ou sem cobertura do regrid MED) preservam o default já em data();
-            ! fallback seguro consumido pela física do MPAS sobre o oceano.
-            if (abs(val) < FILL_THR .and. val == val) then
-              data(icell) = real(val, MPAS_RKIND)
-            end if
-          end do
-        else
-          ! Fallback sem coordenadas: ordem global linear (válido só sem halos).
-          ! Não zera o restante: preserva o default (evita clamp irreal).
-          n_esmf = min(nx*ny, n)
-          data(1:n_esmf) = real(buf1d(1:n_esmf), MPAS_RKIND)
-        end if
-
-        deallocate(buf2d, buf1d)
-      if (allocated(buf2d)) deallocate(buf2d)
-      if (allocated(buf1d)) deallocate(buf1d)
-    end if
-    rc = ESMF_SUCCESS
-
-  end subroutine state_get_field_1d
-
-
   ! Acesso aos campos do ESMF_State
+
+  !> @brief Leva campos do State, na grade do cap, às células MPAS, numa só troca.
+  !!
+  !! Cada célula recebe o valor da caixa que a contém. Um valor inválido
+  !! (FILL, sem cobertura, ou NaN) e um campo que não está no State deixam
+  !! cells como estava. Coletiva: todos os PETs pedem os mesmos campos.
+  !!
+  !! @param[in]    state  State do cap
+  !! @param[in]    names  nomes dos campos
+  !! @param[in]    plan   plano da troca
+  !! @param[inout] cells  valores (célula própria, campo)
+  !! @param[out]   rc     ESMF_SUCCESS ou o código do erro
+  subroutine state_get_fields(state, names, plan, cells, rc)
+    type(ESMF_State),      intent(in)    :: state
+    character(len=*),      intent(in)    :: names(:)
+    type(exchange_plan_t), intent(in)    :: plan
+    real(MPAS_RKIND),      intent(inout) :: cells(:,:)
+    integer,               intent(out)   :: rc
+
+    real(R8), parameter :: FILL_THR = 1.0e19_R8
+    type(field_group_t) :: group
+    real(R8), allocatable :: received(:,:), tile(:,:)
+    integer :: f, k, n_fields
+
+    call find_fields(state, names, 'state_get_fields', size(plan%tile_west180%local), group, rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    n_fields = size(group%field)
+    if (n_fields == 0) return
+
+    allocate(tile(size(plan%tile_west180%local), n_fields), received(plan%n_cells, n_fields))
+    do f = 1, n_fields
+      tile(:, f) = reshape(group%field(f)%values, [size(tile, 1)])
+    end do
+    call grid_to_cells(plan, tile, received)
+    do f = 1, n_fields
+      do k = 1, plan%n_cells
+        if (abs(received(k, f)) < FILL_THR .and. received(k, f) == received(k, f)) &
+          cells(k, group%requested(f)) = real(received(k, f), MPAS_RKIND)
+      end do
+    end do
+  end subroutine state_get_fields
+
+  !> @brief Leva campos das células MPAS à grade do cap, no State, numa só troca.
+  !!
+  !! O ponto da grade recebe a média das células da caixa, de todos os PETs
+  !! (cells_to_grid): uma soma simples dobraria o valor onde duas células
+  !! caem na mesma caixa. Um campo que não está no State é ignorado.
+  !! Coletiva: todos os PETs pedem os mesmos campos.
+  !!
+  !! @param[inout] state  State do cap
+  !! @param[in]    names  nomes dos campos
+  !! @param[in]    plan   plano da troca
+  !! @param[in]    cells  valores (célula própria, campo)
+  !! @param[out]   rc     ESMF_SUCCESS ou o código do erro
+  subroutine state_set_fields(state, names, plan, cells, rc)
+    type(ESMF_State),      intent(inout) :: state
+    character(len=*),      intent(in)    :: names(:)
+    type(exchange_plan_t), intent(in)    :: plan
+    real(MPAS_RKIND),      intent(in)    :: cells(:,:)
+    integer,               intent(out)   :: rc
+
+    type(field_group_t) :: group
+    real(R8), allocatable :: tile(:,:)
+    integer :: f
+
+    call find_fields(state, names, 'state_set_fields', size(plan%tile_east0%local), group, rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+    if (size(group%field) == 0) return
+
+    allocate(tile(size(plan%tile_east0%local), size(group%field)))
+    call cells_to_grid(plan, real(cells(:, group%requested), R8), tile)
+    do f = 1, size(group%field)
+      group%field(f)%values = reshape(tile(:, f), shape(group%field(f)%values))
+      if (log_debug_enabled()) call log_coverage(plan, trim(names(group%requested(f))))
+    end do
+  end subroutine state_set_fields
+
+  !> @brief Registra, no PET 0, as caixas vazias da grade (com Sa_u10m_mpas) e a
+  !! cobertura das células (com Sa_pslv_mpas), linhas "DIAG cell_binning" de
+  !! depuração. A caixa preenchida conta 0,5 na cobertura.
+  !!
+  !! @param[in] plan     plano da troca
+  !! @param[in] fldname  campo exportado
+  subroutine log_coverage(plan, fldname)
+    type(exchange_plan_t), intent(in) :: plan
+    character(len=*),      intent(in) :: fldname
+    character(len=240) :: msg
+    real(R8) :: covered
+
+    if (plan%rank /= 0) return
+    select case (fldname)
+    case ('Sa_u10m_mpas')
+      write(msg, '(A,A,A,I0,A,I0,A,I0,A)') 'DIAG cell_binning fill: campo=', fldname, &
+        ' buracos_pre_fill=', plan%n_holes_pre, ' buracos_pos_fill=', plan%n_holes_post, &
+        ' (N_FILL_ITER=', plan%n_fill_iter, ')'
+      call log_debug(COMP_ATM, trim(msg))
+    case ('Sa_pslv_mpas')
+      covered = sum(plan%cell_count) + 0.5_R8 * (plan%n_holes_pre - plan%n_holes_post)
+      write(msg, '(3A,I0,A,I0,A,I0,A,F8.4)') 'DIAG cell_binning coverage: campo=', fldname, &
+        ' n_local=', plan%n_cells, '  cells_cov=', int(covered), &
+        '  max_dup=', maxval(plan%cell_count), &
+        '  avg_dup=', covered / max(1, count(plan%cell_count > 0))
+      call log_debug(COMP_ATM, trim(msg))
+    end select
+  end subroutine log_coverage
+
+  !> @brief Procura os campos pedidos no State e guarda os que podem ser acessados.
+  !!
+  !! @param[in]  state      State onde procurar
+  !! @param[in]  names      nomes dos campos
+  !! @param[in]  subname    nome da rotina chamadora, usado nas mensagens
+  !! @param[in]  tile_size  pontos da porção local da grade do cap
+  !! @param[out] group      campos encontrados
+  !! @param[out] rc         ESMF_SUCCESS, ou erro se um campo não está na grade do cap
+  subroutine find_fields(state, names, subname, tile_size, group, rc)
+    type(ESMF_State),    intent(in)  :: state
+    character(len=*),    intent(in)  :: names(:), subname
+    integer,             intent(in)  :: tile_size
+    type(field_group_t), intent(out) :: group
+    integer,             intent(out) :: rc
+
+    type(ESMF_Field) :: field
+    type(field_pointer_t) :: all_fields(size(names))
+    integer :: fld_rank, k
+    logical :: found(size(names))
+
+    rc = ESMF_SUCCESS
+    do k = 1, size(names)
+      call find_local_field(state, trim(names(k)), subname, field, fld_rank, found(k))
+      if (.not. found(k)) cycle
+      if (fld_rank == 2) then
+        call ESMF_FieldGet(field, farrayPtr=all_fields(k)%values, rc=rc)
+        if (ChkErr(rc, __LINE__, u_FILE_u)) return
+        if (size(all_fields(k)%values) == tile_size) cycle
+      end if
+      call log_error(COMP_ATM, subname//': '//trim(names(k))//' fora da grade do cap')
+      rc = ESMF_FAILURE
+      return
+    end do
+    group%requested = pack([(k, k = 1, size(names))], found)
+    group%field     = all_fields(group%requested)
+  end subroutine find_fields
 
   !> @brief Procura o campo fldname no State e informa se há dados locais.
   !!
@@ -730,91 +807,5 @@ contains
 
     found = .true.
   end subroutine find_local_field
-
-  !> @brief Copia array Fortran 1D (células MPAS) para campo do ESMF_State.
-  !!
-  !! Campo rank-1: copia posicional. Campo rank-2 (ESMF_Grid do cap): com
-  !! lon_rad/lat_rad presentes, cada célula MPAS é escrita no ponto da grade
-  !! que contém sua posição geográfica, pela média entre PETs de
-  !! map_cells_to_regular_grid; sem as coordenadas, copia na ordem
-  !! column-major.
-  subroutine state_set_field_1d(state, fldname, n, data, rc, lon_rad, lat_rad)
-    type(ESMF_State),  intent(inout) :: state
-    character(len=*),  intent(in)    :: fldname
-    integer,           intent(in)    :: n
-    real(MPAS_RKIND),  intent(in)    :: data(n)
-    integer,           intent(out)   :: rc
-    real(MPAS_RKIND),  intent(in), optional :: lon_rad(:)  !< lon células MPAS [rad, 0..2π]
-    real(MPAS_RKIND),  intent(in), optional :: lat_rad(:)  !< lat células MPAS [rad, -π/2..π/2]
-
-    type(ESMF_Field)             :: field
-    real(ESMF_KIND_R8), pointer  :: fptr1d(:)
-    real(ESMF_KIND_R8), pointer  :: fptr2d(:,:)
-    integer :: n_esmf, fld_rank, i, j, idx
-    character(len=*), parameter  :: subname = 'state_set_field_1d'
-    logical :: found
-
-    rc = ESMF_SUCCESS
-    nullify(fptr1d, fptr2d)
-
-    call find_local_field(state, fldname, subname, field, fld_rank, found)
-    if (.not. found) return
-
-    if (fld_rank == 1) then
-      ! Campo rank-1: ESMF_Mesh ou ESMF_Grid 1D
-      call ESMF_FieldGet(field, farrayPtr=fptr1d, rc=rc)
-      if (rc /= ESMF_SUCCESS .or. .not. associated(fptr1d)) then
-        rc = ESMF_SUCCESS; return
-      end if
-      n_esmf = min(size(fptr1d), n)
-      fptr1d(1:n_esmf) = real(data(1:n_esmf), ESMF_KIND_R8)
-      nullify(fptr1d)
-    else
-      ! Campo rank-2: ESMF_Grid regular (NLON x NLAT_local)
-      ! Percorrer column-major: elemento (i,j) = posição (j-1)*dim1 + i
-      call ESMF_FieldGet(field, farrayPtr=fptr2d, rc=rc)
-      if (rc /= ESMF_SUCCESS .or. .not. associated(fptr2d)) then
-        rc = ESMF_SUCCESS; return
-      end if
-      n_esmf = min(size(fptr2d), n)
-
-      ! Mapeamento geográfico por MÉDIA (map_cells_to_regular_grid): várias
-      ! células Voronoi, de PETs diferentes, podem cair no mesmo ponto (ig,jg)
-      ! da grade, sobretudo perto dos polos. Uma soma simples dobraria o
-      ! valor (a pressão chegaria a 2017 hPa). Por isso somam-se valores e contagens
-      ! de todos os PETs, e o ponto recebe a média (zero onde não há célula):
-      !   buf_global(ig,jg) = sum_global(ig,jg) / count_global(ig,jg)
-      if (have_cell_coords(n, lon_rad, lat_rad)) then
-
-          call map_cells_to_regular_grid(n, lon_rad, lat_rad, data, cfg_exchange_nx, &
-                                         cfg_exchange_ny, fldname, fptr2d, rc)
-          if (ChkErr(rc, __LINE__, __FILE__)) return
-      else
-        ! Sem coordenadas: mapeamento column-major (sem garantia geográfica)
-        idx = 0
-        outer: do j = lbound(fptr2d,2), ubound(fptr2d,2)
-          do i = lbound(fptr2d,1), ubound(fptr2d,1)
-            idx = idx + 1
-            if (idx > n_esmf) exit outer
-            fptr2d(i,j) = real(data(idx), ESMF_KIND_R8)
-          end do
-        end do outer
-      end if
-      nullify(fptr2d)
-    end if
-    rc = ESMF_SUCCESS
-  end subroutine state_set_field_1d
-
-  !> @brief Há coordenadas das células: lon_rad e lat_rad presentes, cada um com ao
-  !! menos n elementos. Os testes ficam em if separados porque o Fortran não
-  !! garante o curto-circuito do .and., e size de um argumento ausente não
-  !! pode ser avaliado.
-  pure logical function have_cell_coords(n, lon_rad, lat_rad) result(ok)
-    integer,          intent(in)           :: n
-    real(MPAS_RKIND), intent(in), optional :: lon_rad(:), lat_rad(:)
-
-    ok = .false.
-    if (present(lon_rad) .and. present(lat_rad)) ok = size(lon_rad) >= n .and. size(lat_rad) >= n
-  end function have_cell_coords
 
 end module mpas_adapter_mod

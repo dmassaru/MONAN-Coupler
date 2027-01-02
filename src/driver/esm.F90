@@ -302,7 +302,7 @@ contains
       end if
       call log_info(COMP_DRV, layout_split_line(exec, counts, active))
       ! No sequential+split parte dos PETs fica parada em cada fase; registrar
-      ! quantos ajuda a interpretar o consumo de fila (nós x tempo de parede).
+      ! quantos ajuda a interpretar o consumo de fila (nós x tempo de execução).
       if (exec == 'SEQUENTIAL') call log_info(COMP_DRV, idle_pets_line(petCount, counts, active))
     else
       labels = [character(len=4) :: (models(max(chosen(k), 1))%label, k = 1, N_POSITIONS)]
