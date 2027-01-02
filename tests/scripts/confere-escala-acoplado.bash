@@ -151,6 +151,23 @@ cp -a "${B}" "${T}/b6"; sed -i '/^&nuopc_regrid$/,/^\//d' "${T}/b6/nuopc.input"
 BASE="${T}/b6" passa "rota atm2ocn conservativa, sem o grupo na base" poe_conserv c06
 cp -a "${B}" "${T}/b7"; sed -i "s/^&nuopc_regrid$/&\n  regrid_route(1) = 'ocn2atm'/" "${T}/b7/nuopc.input"
 BASE="${T}/b7" recusa "recusa base com rotas em &nuopc_regrid" "já define rotas" prep --dest "${T}/r7" --conservativo
+printf "&mom6_output\n  write_import_diag = .true.\n  import_diag_dir = 'diag_import'\n/\n" > "${T}/mom6.nml"
+cp -a "${B}" "${T}/b8"; cp "${T}/mom6.nml" "${T}/b8/mom6_output.nml"
+BASE="${T}/b8" passa "vegetação a cada 300 s, sem diagnósticos" prep --dest "${T}/v6" --pets 512 --reps 1 \
+  --troca 0.5 --conservativo --veg 6:6:0 --dt-coupling 300 --sem-diag
+veg_ok() {   # só o que foi pedido muda em relação ao C1 em 0,5 grau
+  local n="${T}/v6/p0512/rep1/C1/nuopc.input" i="${T}/v6/p0512/rep1/benchmark.info" x
+  [[ "$(diff "${T}/c05/p0128/rep1/C1/nuopc.input" "$n" | sed -n 's/^> *//p' | tr -s ' ' | sort | tr '\n' ';')" == \
+"$(printf '%s\n' '' '&nuopc_veg' '/' 'atm_pet_count = 512' 'dt_coupling = 300' 'dt_veg = 0' 'veg_fields_in = 6' \
+   'veg_fields_out = 6' 'veg_load = 0' "veg_model = 'synth'" 'write_import_diag = .false.' 'write_netcdf = .false.' | sort | tr '\n' ';')" ]] ||
+    { diff "${T}/c05/p0128/rep1/C1/nuopc.input" "$n"; return 1; }
+  tem "${T}/v6/p0512/rep1/C1/mom6_output.nml" 'write_import_diag = \.false\.' &&
+  for x in dt_coupling=300 passos_acoplamento=288 veg_fields_in=6 veg_fields_out=6 npes_c1=552 config_dt=300.0; do
+    tem "$i" "^$x\$" || return 1; done; }
+passa "nuopc.input, mom6_output.nml e benchmark.info conferem" veg_ok
+recusa "recusa --veg com 21 campos" "de 1 a 20 campos" prep --dest "${T}/r8" --veg 21:6:0
+recusa "recusa --dt-coupling de 400 s" "não é múltiplo do passo" prep --dest "${T}/r9" --dt-coupling 400
+passa "nada foi criado nessas recusas" test ! -e "${T}/r8" -a ! -e "${T}/r9"
 recusa "recusa grade de troca inválida" "360/valor inteiro e par" prep --dest "${T}/r6" --troca 0.7
 recusa "recusa destino que já existe" "já existe" prep --dest "${A}"
 passa "aceita MOM_layout que o input.nml não cita" grep -q 'MOM: lê MOM_input, MOM_override; divisão automática' "${T}/saida.prep"
