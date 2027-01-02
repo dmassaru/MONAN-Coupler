@@ -247,9 +247,29 @@ Sistema sem vegetação, com todos os componentes trocando a cada 300 s e sem di
 2. **Os campos do oceano também ganham.** A cada 300 s, o total sem vegetação cai 29 s, ou 12 %.
 3. **O C2 − C1 a cada 300 s deixa de medir a vegetação** (+0,8 e +9,2 s). Atmosfera e oceano quase empatam, e a espera esconde o custo. Na rodada de +9,2 s, o mediador também demorou 4 s a mais, o que indica variação entre rodadas.
 4. **A troca frequente do sistema inteiro continua a pesar.** A cada 300 s, o total é cerca de 50 s maior que de hora em hora (220,5 contra cerca de 170). O cap explica só uma parte pequena: o oceano vai de 71 para 136 s, e o mediador, de 8 para 24 s.
-5. **Não medido com a troca agrupada:** 1024 PETs, 20 campos, e C1 de hora em hora.
+5. **Não medido com a troca agrupada:** 20 campos, e C1 de hora em hora com 512 PETs.
 
-Diretórios em `$REF/veg-60km-agrupada`: `v6`, `c1-300` e `v6-300`, montados como os da matriz abaixo.
+Com 1024 PETs (02/01/2027, modo `hybrid`, 6 campos em cada sentido). O cap anterior não foi medido a cada 300 s nesse ponto; o valor com ≈ é uma conta por proporção:
+
+| 6 campos em cada sentido | Cap, antes → agora | Conectores, agora | Total no acoplador, antes → agora | Em relação a C0, antes → agora | Rodadas, antes e agora |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| troca a cada 3600 s | 2,5 → **0,67** | 0,55 | 3,0 → **1,2** | 4,4 % → 1,8 % | 1 e 1 |
+| troca a cada 300 s | ≈ 30 → **8,5** (7,9 e 9,2) | 5,7 e 5,4 | ≈ 36 → **14,1** (13,6 e 14,6) | ≈ 53 % → 21 % | 0 e 2 |
+
+| Sistema sem vegetação, 1024 PETs, 1 rodada de cada | De hora em hora | A cada 300 s, sem diagnósticos |
+| --- | ---: | ---: |
+| Cap da atmosfera | 4,7 (era 8,7) | 16,0 |
+| Run da atmosfera | 67,3 | 80,6 |
+| Run do oceano | 71,4 | 142,0 |
+| Mediador | 8,7 | 23,8 |
+| Tempo total | 118,2 (era 122,1) | 207,6 |
+
+1. **O custo da troca cresce com os PETs.** De 512 para 1024, a troca da vegetação a cada 300 s vai de 4,5 para 14,1 s, enquanto a atmosfera sozinha cai de 127 para 68 s. A proporção sobe de 3,6 % para 21 %.
+2. **Cerca de 40 % desse custo está nos conectores,** que a troca agrupada não muda. Quase tudo é na volta (`VEG -> MPAS`): 18 a 20 ms por troca nas três rodadas, contra 2 a 6 ms com 512 PETs. A causa não foi investigada.
+3. **O C2 − C1 não mede a vegetação** (+1,9 s de hora em hora; −1,1 e −0,4 s a cada 300 s). O oceano, com 36 PETs, é o mais lento, e a espera por ele esconde a troca. Com um oceano mais rápido, ela apareceria.
+4. **Trocar tudo a cada 300 s custa cerca de 89 s a mais por dia,** sobretudo pelo oceano, que dobra de tempo.
+
+Diretórios em `$REF/veg-60km-agrupada`: `v6`, `c1-300` e `v6-300`, e os mesmos nomes com `-1024`, mais `c1-1024`, montados como os da matriz abaixo.
 
 **Com o cap anterior.**
 
