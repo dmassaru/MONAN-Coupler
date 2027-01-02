@@ -40,4 +40,4 @@ A primeira versão deste teste (commit `8590785`) separou. Ela media o cap anter
 2. **Na volta, pesavam a grade e o número de PETs.** A reunião no PET 0 ia de 0,6 ms com 128 PETs a 4,3 ms com 1024.
 3. **Não era disputa de memória no nó.** Com 64 PETs por nó em vez de 128, quase nada mudava.
 
-O cap passou a usar a troca agrupada (`src/caps/atmos/mpas_grid_exchange.F90`): o que só depende da posição das células é calculado uma vez, na inicialização; os campos vão juntos na mesma mensagem; e cada PET envia e recebe só os pontos que usa. O ganho no acoplado ainda não foi medido na Jaci. Pelo protótipo, com 0,5° e 512 PETs, a soma de ida e volta por campo cairia cerca de 6 vezes.
+O cap passou a usar a troca agrupada (`src/caps/atmos/mpas_grid_exchange.F90`): o que só depende da posição das células é calculado uma vez, na inicialização; os campos vão juntos na mesma mensagem; e cada PET envia e recebe só os pontos que usa. No acoplado, medido na Jaci com 0,5° e 512 PETs, o custo da vegetação no cap caiu quase 9 vezes: de 25,6 para 2,9 s por dia com 6 campos em cada sentido a cada 300 s (`../escala-mpas/README.md`, seção 6.4).

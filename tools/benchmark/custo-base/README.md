@@ -514,17 +514,18 @@ Os tempos deste documento valem para uma só configuração: malha da atmosfera 
 | --- | --- |
 | malha da atmosfera, de 120 para 60 km, com os mesmos 128 PETs | 4 vezes mais células e o dobro de passos: até cerca de 8 vezes mais cálculo. O custo de cada troca quase não muda, porque a grade de 1° é a mesma, e passa a pesar menos em proporção |
 | PETs da atmosfera, para compensar a malha mais fina | com a exportação atual, o custo de cada troca quase não cresce: a 60 km, o cap vai de 4,0 s por dia com 128 PETs a 5,0 s com 1024. Com a anterior, ia de 9,5 a 49,5 s |
-| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo na difusão e na importação. Medido a 60 km: o cap passa de 4,3 para 7,8 s por dia com 512 PETs, e cada campo da vegetação custa cerca de 10 vezes mais que a 120 km em 1° |
+| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo na difusão e na importação. Medido a 60 km com o cap anterior à troca agrupada: o cap passa de 4,3 para 7,8 s por dia com 512 PETs, e cada campo da vegetação custa cerca de 10 vezes mais que a 120 km em 1°. Com a troca agrupada, o custo por campo em 0,5° caiu quase 9 vezes |
 | grade do oceano | o custo do cap da atmosfera não muda. As interpolações com o oceano crescem, a partir de um valor hoje pequeno. O oceano fica mais lento, e a divisão 128 + 32 + 4 deixa de ser equilibrada |
 
 ### 10.1 Exemplo: 6 campos em cada sentido
 
-Na configuração de 60 km adotada, com troca em 0,5°, tudo foi medido, menos o valor marcado com ≈ (`../escala-mpas/README.md`, seção 6.4):
+Na configuração de 60 km adotada, com troca em 0,5°, tudo foi medido, menos o valor marcado com ≈. Com 1024 PETs, os números são do cap anterior à troca agrupada (02/01/2027) e devem ter caído (`../escala-mpas/README.md`, seção 6.4):
 
 | PETs da atmosfera, 60 km, troca em 0,5° | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada 300 s |
 | --- | ---: | ---: | ---: |
-| 512 | 127 | 2,3 s (1,8 %) | 29,5 s (23 %) |
-| 1024 | 68 | 3,0 s (4,4 %) | ≈ 36 s (53 %) |
+| 512, troca agrupada | 127 | 0,4 s (0,3 %) | 4,5 s (3,6 %) |
+| 512, cap anterior | 127 | 2,3 s (1,8 %) | 29,5 s (23 %) |
+| 1024, cap anterior | 68 | 3,0 s (4,4 %) | ≈ 36 s (53 %) |
 
 Em 1°, só a primeira linha da tabela seguinte foi medida por inteiro. Nas de 60 km, a atmosfera sozinha é medida, e a troca é calculada: exportação medida dos 13 campos ÷ 13 × 6, importação de 0,0004 s por campo e troca e conectores como no C2. As porcentagens são em relação à atmosfera sozinha:
 
@@ -570,15 +571,15 @@ Os nós supõem 128 PETs por nó e nós separados para cada componente.
 
 **Trinta nós bastam?** Pela estimativa, sim, para previsões de até 30 dias: 6 nós dão 27 dias com margem, e 11 nós, 51. A resposta final depende do prazo de previsão, ainda não definido. Assimilação de dados, pré e pós-processamento não estão na conta.
 
-**Efeito da vegetação,** com 6 campos em cada sentido e sem o cálculo dela: a troca de hora em hora, medida em 0,5° com 512 e 1024 PETs (2,3 e 3,0 s), caberia na espera pelo oceano estimado. A cada passo de 300 s, não caberia com 1024 PETs (≈ 36 s).
+**Efeito da vegetação,** com 6 campos em cada sentido e sem o cálculo dela: a troca de hora em hora, medida em 0,5°, caberia na espera pelo oceano estimado: 0,4 s com 512 PETs e a troca agrupada, e 3,0 s com 1024 PETs e o cap anterior. A cada passo de 300 s, a troca da vegetação custa 4,5 s com 512 PETs; com 1024, a troca agrupada não foi medida.
 
 ## 11. O que os resultados indicam para a vegetação
 
-Os tempos de C1 e do C2 foram medidos, com 164 PETs e a exportação otimizada do cap (seção 9.5); a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
+Os tempos de C1 e do C2 foram medidos, com 164 PETs e a exportação otimizada do cap (seção 9.5) e, a 60 km, com a troca agrupada (`../escala-mpas/README.md`, seção 6.4); a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
 
-### 11.1 Direção preliminar: decidem a frequência de troca e a resolução
+### 11.1 Direção preliminar: o custo da troca deixou de decidir
 
-Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
+Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação, a 120 km e em 1° (medido antes da troca agrupada):
 
 | Frequência de troca | Exportação anterior | Exportação atual | Em relação a C0 | Origem do número atual |
 | --- | ---: | ---: | ---: | --- |
@@ -589,13 +590,13 @@ Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
 
 Com a exportação anterior, a troca a cada passo custava 22 % de C0, e a direção preliminar era levar essa parte ao núcleo do MONAN-A. Com a atual, o custo da troca a 120 km é pequeno em todas as frequências.
 
-**A 60 km, com troca em 0,5°, a frequência volta a pesar.** De hora em hora, a troca custa 1,8 % da atmosfera com 512 PETs e 4,4 % com 1024, e o acoplador é viável. A cada passo de 300 s, custa 23 % com 512 PETs e, por proporção, cerca de metade da atmosfera com 1024. Para processos rápidos, a cada passo, o custo volta a favorecer o núcleo, a menos que o cap seja melhorado.
+**A 60 km, com troca em 0,5° e 512 PETs, o custo também ficou pequeno.** Com a troca agrupada, são 0,3 % da atmosfera de hora em hora e 3,6 % a cada passo de 300 s. Com o cap anterior, eram 1,8 % e 23 %, e a troca a cada passo favorecia o núcleo. Com 1024 PETs, a troca agrupada ainda não foi medida.
 
-A escolha depende também de outros pontos:
+Por isso, para processos rápidos, a escolha entre acoplador e núcleo passa a depender sobretudo de outros pontos:
 
-- **Falta um intervalo de troca próprio.** Hoje a vegetação não pode trocar com mais frequência que o oceano: `dt_veg` só aceita múltiplos de `dt_coupling` (`src/shared/veg_config.F90`), a sequência do driver tem um só laço (`src/driver/esm.F90`), e o cap da atmosfera integra `dt_coupling` inteiro a cada chamada (`src/caps/atmos/mpas_cap_MONAN.F90`). Um laço interno dado por `run_sequence_file` não resolve: a atmosfera avançaria tempo demais. Trocar a cada 600 s obriga todo o sistema a fazê-lo, e C1 sobe de 122 para 174 s por dia. Com um intervalo próprio, o total ficaria perto de 125 s (estimativa), mas é preciso alterar o driver e o cap e validar de novo.
+- **Falta um intervalo de troca próprio.** Hoje a vegetação não pode trocar com mais frequência que o oceano: `dt_veg` só aceita múltiplos de `dt_coupling` (`src/shared/veg_config.F90`), a sequência do driver tem um só laço (`src/driver/esm.F90`), e o cap da atmosfera integra `dt_coupling` inteiro a cada chamada (`src/caps/atmos/mpas_cap_MONAN.F90`). Um laço interno dado por `run_sequence_file` não resolve: a atmosfera avançaria tempo demais. Trocar a cada 600 s obriga todo o sistema a fazê-lo, e C1 sobe de 122 para 174 s por dia. A 60 km, trocar a cada 300 s leva C1 de cerca de 170 para 220 s, sobretudo pelo oceano e pelo mediador. Com um intervalo próprio, o total ficaria perto de 125 s (estimativa), mas é preciso alterar o driver e o cap e validar de novo.
 - **A resposta da vegetação chega com um ciclo de atraso.**
-- **A troca passa por uma grade de 1°,** que perde detalhe com a malha de 60 km (seção 10.2).
+- **A troca passa por uma grade regular,** que perde detalhe em relação à malha do MPAS, mais em 1° que em 0,5° (seção 10.2).
 
 ### 11.2 Como o custo no núcleo é inferido
 
@@ -606,7 +607,7 @@ T_acoplador = T_calculo + T_troca        T_nucleo ≈ T_calculo
 T_acoplador − T_nucleo ≈ T_troca
 ```
 
-`T_calculo` é o tempo do próprio modelo de vegetação, ainda desconhecido, e se cancela na diferença. `T_troca` é o **custo adicional da troca no acoplador**: 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s. A inferência supõe, sem teste, que:
+`T_calculo` é o tempo do próprio modelo de vegetação, ainda desconhecido, e se cancela na diferença. `T_troca` é o **custo adicional da troca no acoplador**: 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s, a 120 km; 0,4 s a cada 3600 s e 4,5 s a cada 300 s, a 60 km com 512 PETs. A inferência supõe, sem teste, que:
 
 - o cálculo custa o mesmo nos dois lugares, com os mesmos PETs e a mesma frequência;
 - no núcleo, ler os campos, já na memória de cada PET, tem custo próximo de zero;

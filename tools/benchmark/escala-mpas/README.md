@@ -225,6 +225,34 @@ bash $COUPLER_ROOT/tools/dev/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $RE
 
 ### 6.4 Vegetação sintética a 60 km
 
+**Com a troca agrupada no cap (02/01/2027), resultado principal.** O cap passou a levar os campos de cada sentido numa só mensagem (`src/caps/atmos/mpas_grid_exchange.F90`). Validação na Jaci: PASS, 73 arquivos iguais, a 120 km em 1° contra a `BENCH164-REF` e a 60 km em 0,5°, com 6 campos de vegetação em cada sentido, contra a `ACOP60-T05C-P0512`.
+
+Com 512 PETs na atmosfera e troca em 0,5° conservativa, em segundos por dia simulado, sem o cálculo da vegetação:
+
+| 6 campos em cada sentido | Cap, antes → agora | Conectores, agora | Total no acoplador, antes → agora | Em relação a C0, antes → agora | Rodadas, antes e agora |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| troca a cada 3600 s | 2,1 → **0,26** | 0,15 | 2,3 → **0,4** | 1,8 % → 0,3 % | 2 e 1 |
+| troca a cada 300 s | 25,6 → **2,9** | 0,7 e 2,6 | 29,5 → **4,5** (3,6 e 5,5) | 23 % → 3,6 % | 2 e 2 |
+
+Sistema sem vegetação, com todos os componentes trocando a cada 300 s e sem diagnósticos (`c1-300`):
+
+| | Antes (2 rodadas) | Agora (1 rodada) |
+| --- | ---: | ---: |
+| Cap da atmosfera | 52,5 | 10,0 |
+| Run da atmosfera | 175 | 133 |
+| Run do oceano | 135 | 136 |
+| Tempo total | 249,5 | 220,5 |
+
+1. **O cap da vegetação custa quase 9 vezes menos,** um pouco melhor que as 6 vezes do protótipo (`../custo-campo/README.md`). O número estável é o do cap; os conectores variam entre rodadas, porque incluem a espera de alguns PETs.
+2. **Os campos do oceano também ganham.** A cada 300 s, o total sem vegetação cai 29 s, ou 12 %.
+3. **O C2 − C1 a cada 300 s deixa de medir a vegetação** (+0,8 e +9,2 s). Atmosfera e oceano quase empatam, e a espera esconde o custo. Na rodada de +9,2 s, o mediador também demorou 4 s a mais, o que indica variação entre rodadas.
+4. **A troca frequente do sistema inteiro continua a pesar.** A cada 300 s, o total é cerca de 50 s maior que de hora em hora (220,5 contra cerca de 170). O cap explica só uma parte pequena: o oceano vai de 71 para 136 s, e o mediador, de 8 para 24 s.
+5. **Não medido com a troca agrupada:** 1024 PETs, 20 campos, e C1 de hora em hora.
+
+Diretórios em `$REF/veg-60km-agrupada`: `v6`, `c1-300` e `v6-300`, montados como os da matriz abaixo.
+
+**Com o cap anterior.**
+
 Medido na Jaci em 02/01/2027: o C2 (`../custo-base/README.md`, seção 9) com a atmosfera a 60 km e a troca em 0,5° conservativa. Com 6 campos em cada sentido e troca de hora em hora: PASS contra a `ACOP60-T05C-P0512`, 73 arquivos iguais. Segundos por dia simulado, sem o cálculo da vegetação; C0 é a atmosfera sozinha com os mesmos PETs:
 
 | PETs da atmosfera | Campos | Troca | Cap | Conectores | Total no acoplador | Em relação a C0 | C2 − C1 no tempo total | Rodadas |
@@ -237,7 +265,7 @@ Medido na Jaci em 02/01/2027: o C2 (`../custo-base/README.md`, seção 9) com a 
 Totais de C1: 173,0 s (512, 3600 s), 249,5 s (512, 300 s, sem diagnósticos; 248,4 e 250,5) e 122,1 s (1024, 3600 s).
 
 1. **A estimativa ficou um pouco abaixo da medida.** Ela previa até 2 s de hora em hora e até 25 s a cada passo da atmosfera. O cap a confirma (2,1 e 25,6 s); os conectores levam os totais a 2,3 e 29,5 s.
-2. **Por campo e troca:** 0,0097 s na exportação e 0,0053 s na importação, sem parte fixa (três pontos, R² de 1,0000). A 120 km, com 128 PETs e troca em 1°, eram 0,0010 e 0,0004 s. Mudaram juntos a grade de troca, com 4 vezes mais pontos, o método de preenchimento e os PETs; o teste não separa os três efeitos.
+2. **Por campo e troca:** 0,0097 s na exportação e 0,0053 s na importação, sem parte fixa (três pontos, R² de 1,0000). A 120 km, com 128 PETs e troca em 1°, eram 0,0010 e 0,0004 s. Mudaram juntos a grade de troca, com 4 vezes mais pontos, o método de preenchimento e os PETs; o teste de `../custo-campo/README.md` separou as causas, e a principal era a grade.
 3. **A cada 300 s, as duas rodadas diferem em 14 s no total** (268,7 e 282,8 s), e só 5 s estão nos conectores da vegetação. O C2 − C1 dessa linha é, por isso, pouco preciso; o cap variou só 0,3 s.
 4. **Com 1024 PETs, o C2 − C1 não mede a vegetação:** atmosfera e oceano empatam (74,5 e 73,6 s), e a espera esconde quase todo o custo. A troca a cada 300 s não foi medida nesse ponto; por proporção, seriam cerca de 36 s por dia, metade da atmosfera sozinha.
 5. **A rodada de 1064 PETs usou o modo `hybrid` escolhido pelo `run_esmApp.jaci`,** sem a variável exportada, e terminou normalmente.
