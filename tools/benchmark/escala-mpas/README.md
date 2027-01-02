@@ -222,3 +222,19 @@ python3 $E/prepara_acoplado.py ... --pets 512 --troca 0.5 --conservativo --dest 
 # conferência de uma mudança que não deve alterar resultados, no diretório C1 da rodada:
 bash $COUPLER_ROOT/tools/dev/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $REF/baseline
 ```
+
+### 6.4 Vegetação sintética a 60 km
+
+**Preparado em 02/01/2027, ainda não rodado na Jaci.** Mede o C2 (`../custo-base/README.md`, seção 9) com a atmosfera a 60 km e a troca em 0,5° conservativa. Substitui a conta atual, com 512 PETs e 6 campos em cada sentido: até 2 s por dia com troca a cada 3600 s e até 25 s a cada passo da atmosfera (300 s).
+
+O `prepara_acoplado.py` ganhou três opções: `--veg IDA:VOLTA:CARGA`, `--dt-coupling S` e `--sem-diag`, que desliga os arquivos de diagnóstico do acoplador.
+
+| Diretório | PETs da atmosfera | Campos | Troca | Diagnósticos | Rodadas | Serve para |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| `v6` | 512 | 6 + 6 | 3600 s | ligados | 2 | custo de hora em hora e PASS contra a `ACOP60-T05C-P0512` |
+| `v20` | 512 | 20 + 20 | 3600 s | ligados | 1 | custo por campo |
+| `c1-300` | 512 | nenhum | 300 s | desligados | 2 | referência sem vegetação |
+| `v6-300` | 512 | 6 + 6 | 300 s | desligados | 2 | custo a cada passo da atmosfera |
+| `v6-1024` | 1024 | 6 + 6 | 3600 s | ligados | 1 | efeito dos PETs |
+
+As referências a cada 3600 s são as rodadas da seção 6.3. Com troca a cada 300 s, os diagnósticos dariam 288 arquivos de cada tipo, e a gravação esconderia o custo da troca; por isso ficam desligados nos dois lados da comparação. Extraia 512 e 1024 PETs em separado: o `extrai_custo_veg.py` ajusta a reta por `dt_coupling` e não distingue os PETs.

@@ -13,7 +13,13 @@ Uso (nó de login, módulos do run/setenv-gnu.bash e cray-python):
   python3 prepara_acoplado.py --base $REF/exp/bench164-base \\
       --init x1.163842.init.nc --graph x1.163842.graph.info \\
       --dest $REF/acoplado-60km [--c0 $REF/escala-60km] \\
-      [--pets 128 256 512 1024] [--ocn 36] [--ice 4] [--reps 3] [--dt 300]
+      [--pets 128 256 512 1024] [--ocn 36] [--ice 4] [--reps 3] [--dt 300] \\
+      [--troca 0.5] [--conservativo] [--dt-coupling S] [--veg IDA:VOLTA:CARGA] [--sem-diag]
+
+--veg liga a vegetação sintética (C2), como no prepara-experimentos.sh.
+--sem-diag desliga os arquivos de diagnóstico do acoplador: com trocas
+frequentes, eles pesam mais que a troca. A rodada deixa de servir para a
+comparação bit a bit desses arquivos.
 
 Dois cuidados, lidos no código do acoplador:
   - O cap abre a malha por um nome fixo, x1.40962.init.nc, qualquer que seja a
@@ -31,7 +37,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import mpas_arquivos as ma
 from mpas_arquivos import aviso, info, morre, ok
@@ -118,16 +124,37 @@ def nuopc_poe_conservativo(texto: str) -> str:
     return novo
 
 
-def confere_nuopc(texto: str, dt: int) -> None:
+def nuopc_ajusta(texto: str, a) -> str:
+    """As opções da linha de comando, menos os PETs, a vegetação e o intervalo
+    de troca, que são do prepara-experimentos.sh."""
+    if a.troca is not None:
+        texto = nuopc_poe_troca(texto, a.troca)
+    if a.conservativo:
+        texto = nuopc_poe_conservativo(texto)
+    if a.sem_diag:
+        texto = nuopc_troca(texto, "nuopc_netcdf", "write_netcdf", ".false.")
+        texto = nuopc_troca(texto, "nuopc_docn", "write_import_diag", ".false.")
+    return texto
+
+
+def confere_veg(veg: str) -> None:
+    """Mesma regra do prepara-experimentos.sh, antes de criar o destino."""
+    m = re.fullmatch(r"(\d+):(\d+):(\d+)", veg)
+    if not m or not all(1 <= int(n) <= 20 for n in m.groups()[:2]):
+        morre(f"--veg {veg}: use IDA:VOLTA:CARGA, de 1 a 20 campos em cada sentido (ex.: 6:6:0)")
+
+
+def confere_nuopc(texto: str, dt: int, troca: Optional[int] = None) -> None:
     if nuopc_le(texto, "nuopc_petlayout", "coupling_mode").lower() != "concurrent":
         morre("nuopc.input: o teste exige coupling_mode = 'concurrent'")
     dias = [time.mktime(time.strptime(nuopc_le(texto, "nuopc_driver", c), "%Y-%m-%d"))
             for c in ("start_date", "stop_date")]
     if round((dias[1] - dias[0]) / 86400) != 1:
         morre("nuopc.input: o teste supõe 1 dia entre start_date e stop_date")
-    troca = int(float(nuopc_le(texto, "nuopc_driver", "dt_coupling")))
-    if troca % dt:
-        morre(f"dt_coupling = {troca} s não é múltiplo do passo da atmosfera, {dt} s")
+    troca = troca or int(float(nuopc_le(texto, "nuopc_driver", "dt_coupling")))
+    if troca % dt or 86400 % troca:
+        morre(f"dt_coupling = {troca} s não é múltiplo do passo da atmosfera, {dt} s, "
+              "ou não divide o dia")
     ok(f"concorrente, 1 dia, troca a cada {troca} s ({troca // dt} passos da atmosfera)")
 
 
@@ -227,10 +254,11 @@ def compara_com_c0(c0: Path, nml: str, streams: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-def monta(a, cfg, nuopc: str, entradas: Path, atm: int, d: Path) -> None:
+def monta(a, cfg, entradas: Path, atm: int, d: Path) -> None:
     """Um experimento: a cópia do prepara-experimentos.sh, com a malha trocada."""
+    extras = (["--dt-coupling", str(a.dt_coupling)] if a.dt_coupling else []) + (["--veg", a.veg] if a.veg else [])
     r = subprocess.run(["bash", str(CUSTO_BASE / "prepara-experimentos.sh"), "--base", str(a.base),
-                        "--dest", str(d), "--sem-c0"], stdout=subprocess.PIPE,
+                        "--dest", str(d), "--sem-c0", *extras], stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, universal_newlines=True)
     if r.returncode != 0:
         morre(f"prepara-experimentos.sh falhou em {d}:\n{r.stdout}")
@@ -246,6 +274,10 @@ def monta(a, cfg, nuopc: str, entradas: Path, atm: int, d: Path) -> None:
     ma.liga(entradas / parte, c1 / parte)
     (c1 / "namelist.atmosphere").write_text(cfg.namelist)
     (c1 / "streams.atmosphere").write_text(cfg.streams)
+    nuopc = nuopc_ajusta((c1 / "nuopc.input").read_text(), a)
+    mom6 = c1 / "mom6_output.nml"
+    if a.sem_diag and mom6.is_file():      # sem o arquivo, a escrita já é desligada
+        mom6.write_text(nuopc_troca(mom6.read_text(), "mom6_output", "write_import_diag", ".false."))
     pets = {"atm_pet_count": atm, "ocn_pet_count": a.ocn, "ice_pet_count": a.ice}
     for chave, n in pets.items():
         nuopc = nuopc_troca(nuopc, "nuopc_petlayout", chave, str(n))
@@ -277,6 +309,10 @@ def main() -> None:
                    help="rota atm2ocn pela média na área de cada célula do oceano (&nuopc_regrid)")
     p.add_argument("--troca", type=float, help="resolução da grade de troca [grau], ex.: 0.5; "
                    "sem ela, vale a da base (1 grau)")
+    p.add_argument("--dt-coupling", type=int, help="intervalo de troca [s]; sem ele, vale o da base")
+    p.add_argument("--veg", help="liga a vegetação sintética: IDA:VOLTA:CARGA, ex.: 6:6:0")
+    p.add_argument("--sem-diag", action="store_true",
+                   help="desliga diag_export, monan2_import e mom6_import")
     a = p.parse_args()
     for f in (a.base, a.init, a.graph, *([a.c0] if a.c0 else [])):
         if not f.exists():
@@ -289,13 +325,17 @@ def main() -> None:
     print("\n== Conferência das entradas ==")
     cfg = configura_malha(a)
     nuopc = (a.base / "nuopc.input").read_text()
-    confere_nuopc(nuopc, a.dt)
+    confere_nuopc(nuopc, a.dt, a.dt_coupling)
+    nuopc = nuopc_ajusta(nuopc, a)
     if a.troca is not None:
-        nuopc = nuopc_poe_troca(nuopc, a.troca)
         ok(f"grade de troca de {a.troca:g} grau (exchange_res_deg)")
     if a.conservativo:
-        nuopc = nuopc_poe_conservativo(nuopc)
         ok("rota atm2ocn conservativa (&nuopc_regrid)")
+    if a.veg:
+        confere_veg(a.veg)
+        ok(f"vegetação sintética, {a.veg} (campos de ida, de volta e carga)")
+    if a.sem_diag:
+        ok("diagnósticos do acoplador desligados")
     if a.c0:
         compara_com_c0(a.c0, cfg.namelist, cfg.streams)
 
@@ -318,7 +358,7 @@ def main() -> None:
     print("\n== Diretórios ==")
     for atm in a.pets:
         for r in range(1, a.reps + 1):
-            monta(a, cfg, nuopc, entradas, atm, dest / f"p{atm:04d}" / f"rep{r}")
+            monta(a, cfg, entradas, atm, dest / f"p{atm:04d}" / f"rep{r}")
         ok(f"p{atm:04d}: {a.reps} repetição(ões), {cfg.celulas / atm:.0f} células por PET")
     info(f"{NOME_FIXO} em cada C1 é um link para {a.init.name}: o cap abre a malha por esse nome")
 
