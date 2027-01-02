@@ -82,7 +82,7 @@ contains
   !!   fase A   (só na primeira passagem) rotas de inicialização, correntes e
   !!            valores iniciais do exportState (prepare_start). O
   !!            FieldRegridStore depende só da GEOMETRIA dos campos, nunca
-  !!            dos valores; é caro e não deve repetir.
+  !!            dos valores; tem custo elevado e não deve repetir.
   !!   portão   So_t já chegou com valor físico (wait_first_sst)?
   !!            Se não, pede outra passagem e retorna.
   !!   fase B   SST de t=0 publicada, carimbo de startTime nos campos

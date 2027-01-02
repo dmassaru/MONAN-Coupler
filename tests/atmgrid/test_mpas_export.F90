@@ -4,8 +4,8 @@
 !!
 !! Cria a grade do cap (mpas_create_grid) e três campos de exportação,
 !! monta células MPAS sintéticas em cada PET e chama mpas_export duas
-!! vezes. Cada chamada passa por state_set_field_1d e
-!! map_cells_to_regular_grid: soma e contagem por caixa de 1 grau, soma
+!! vezes. Cada chamada passa por state_set_fields e
+!! cells_to_grid: soma e contagem por caixa de 1 grau, soma
 !! reprodutível entre PETs, média, preenchimento das caixas vazias e cópia
 !! para a porção local da grade. Os campos são reunidos no PET 0 e gravados
 !! em binário; o log do ESMF guarda as mensagens de diagnóstico.
@@ -17,7 +17,8 @@
 program test_mpas_export
   use ESMF
   use mpas_atm_types_mod,    only : mpas_atm_public_type, MPAS_RKIND
-  use mpas_adapter_mod,      only : mpas_export, mpas_create_grid
+  use mpas_adapter_mod,      only : mpas_export, mpas_create_grid, mpas_exchange_plan
+  use mpas_grid_exchange_mod, only : exchange_plan_t
   use mpas_cap_netcdf_mod,   only : mpas_diag_export_t
   use coupler_config_mod,    only : config_read, cfg_exchange_nx, cfg_exchange_ny
   implicit none
@@ -30,6 +31,7 @@ program test_mpas_export
   type(ESMF_State) :: expst
   type(ESMF_Field) :: field(NFIELDS)
   type(mpas_atm_public_type) :: pub
+  type(exchange_plan_t)      :: plan
   type(mpas_diag_export_t)   :: diag   ! sem netcdf_init_coords: nada é guardado
   real(ESMF_KIND_R8), allocatable :: glob(:,:)
   integer :: rc, localPet, petCount, n, k, i, call_num, u
@@ -40,7 +42,7 @@ program test_mpas_export
     logkindflag=ESMF_LOGKIND_MULTI, vm=vm, rc=rc)
   call ESMF_VMGet(vm, localPet=localPet, petCount=petCount, rc=rc)
 
-  ! log_level='debug': os diagnósticos de map_cells_to_regular_grid ("DIAG
+  ! log_level='debug': os diagnósticos da média por caixa ("DIAG
   ! cell_binning") são de depuração desde a R-FASE13-11
   if (localPet == 0) then
     open(newunit=u, file='debug.nml', status='replace', action='write')
@@ -81,6 +83,9 @@ program test_mpas_export
                      * acos(-1.0_ESMF_KIND_R8) / 180.0_ESMF_KIND_R8, MPAS_RKIND)
   end do
 
+  call mpas_exchange_plan(grid, pub, plan, rc)
+  if (rc /= ESMF_SUCCESS) call ESMF_Finalize(endflag=ESMF_END_ABORT)
+
   do call_num = 1, 2
     do i = 1, n
       x = real(i + 13 * localPet, ESMF_KIND_R8) / 97.0_ESMF_KIND_R8
@@ -88,7 +93,7 @@ program test_mpas_export
       pub%u10(i)      = real(7.3_ESMF_KIND_R8 * cos(1.7_ESMF_KIND_R8 * x) + call_num / 3.0_ESMF_KIND_R8, MPAS_RKIND)
       pub%swdn_sfc(i) = real(max(0.0_ESMF_KIND_R8, 900.0_ESMF_KIND_R8 * sin(0.3_ESMF_KIND_R8 * x + call_num)), MPAS_RKIND)
     end do
-    call mpas_export(diag, pub, expst, rc)
+    call mpas_export(diag, pub, plan, expst, rc)
     if (rc /= ESMF_SUCCESS) call ESMF_Finalize(endflag=ESMF_END_ABORT)
     do k = 1, NFIELDS
       if (localPet == 0) then

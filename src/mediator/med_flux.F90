@@ -227,7 +227,7 @@ contains
   !!
   !! O MPAS-A roda apenas num subconjunto dos PETs do MED. Em PETs onde
   !! MPAS não roda, os campos uas, vas, tas, psl, swdn, lwdn, rain, shum,
-  !! snow têm fptr=0.0 (do mpas_adapter:state_set_field_1d que zera o
+  !! snow têm fptr=0.0 (do mpas_adapter:state_set_fields que zera o
   !! domínio local antes de preencher apenas células Voronoi locais).
   !! Logo, do globo (64800 células com 1 grau), apenas a fração coberta por
   !! PETs com tile MPAS+MED recebe dado real; o resto fica zero.

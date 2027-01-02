@@ -4,17 +4,17 @@
 !!
 !! O teste de regressão tests/atmgrid compara duas versões de mpas_export
 !! e responde "o resultado mudou?". Este confere, sem MPI, as etapas
-!! de cálculo de map_cells_to_regular_grid (mpas_cell_binning_mod) contra
-!! valores esperados calculados à parte:
+!! de cálculo (mpas_cell_binning_mod) contra valores esperados calculados à
+!! parte:
 !!
-!!   bin_cells_local  cada célula cai na caixa de 1 grau certa: longitude
-!!                    trazida para [0°, 360°), latitude presa às linhas 1 e
-!!                    180 nos polos; soma e contagem por caixa; só as n
-!!                    primeiras células contam
-!!   pack_touched_boxes, add_packed_boxes
-!!                    só vão ao PET 0 as caixas com células, e a soma segue a
-!!                    ordem dos PETs: 1e16, 1 e -1e16, de três PETs, dão 0
-!!                    nessa ordem (1 se o segundo e o terceiro trocassem)
+!!   cell_boxes_east0, cell_boxes_west180
+!!                    cada célula cai na caixa de 1 grau certa: longitude
+!!                    contada a partir de 0° ou de -180°, latitude presa às
+!!                    linhas 1 e 180 nos polos
+!!   sum_cells_by_slot  soma por caixa, campo a campo
+!!   mean_by_box      média por caixa; a soma segue a ordem dos PETs: 1e16,
+!!                    1 e -1e16, de três PETs, dão 0 nessa ordem (1 se o
+!!                    segundo e o terceiro trocassem)
 !!   fill_empty_bins  uma caixa sem célula recebe a média dos vizinhos
 !!                    preenchidos (8 vizinhos, longitude periódica, latitude
 !!                    presa nas bordas); a caixa preenchida passa a servir de
@@ -35,67 +35,55 @@
 !! PASSARAM" ou o número de falhas; termina com código 1 se algum falhar.
 program test_atm_grid
   use ESMF, only: ESMF_KIND_R8
-  use mpas_atm_types_mod, only: MPAS_RKIND
-  use mpas_cell_binning_mod, only: bin_cells_local, fill_empty_bins, &
-    pack_touched_boxes, add_packed_boxes, PACK_SIZE
+  use mpas_cell_binning_mod, only: cell_boxes_east0, cell_boxes_west180, &
+    sum_cells_by_slot, mean_by_box, fill_empty_bins
   implicit none
 
   integer, parameter :: R8 = ESMF_KIND_R8
   integer, parameter :: ATM_NX = 360, ATM_NY = 180   ! grade de 1 grau
   real(R8), parameter :: TOL = 1.0e-12_R8
-  integer, parameter :: NCEL = 7
+  integer, parameter :: NCEL = 6
   real(R8), parameter :: DEGREE = acos(-1.0_R8) / 180.0_R8
   integer :: nfailures
-  real(MPAS_RKIND) :: lon(NCEL), lat(NCEL), val(NCEL)
-  real(R8), allocatable :: total(:,:), cont(:,:), buf(:,:)
-  real(R8), allocatable :: packed(:,:), packed_pets(:,:)
+  real(R8) :: lon(NCEL), lat(NCEL), sums(2, 3), means(2, 4)
+  integer  :: box(NCEL)
+  real(R8), allocatable :: cont(:,:), buf(:,:)
   integer :: i, j, n_pre, n_pos
 
   nfailures = 0
-  allocate(total(ATM_NX, ATM_NY), cont(ATM_NX, ATM_NY), buf(ATM_NX, ATM_NY))
+  allocate(cont(ATM_NX, ATM_NY), buf(ATM_NX, ATM_NY))
 
-  ! --- bin_cells_local -----------------------------------------------------
-  ! células (lon°, lat°, valor); a 7a fica fora porque n = 6
-  lon = [0.5_R8, 0.7_R8, -0.5_R8, 180.25_R8, 45.5_R8, 45.5_R8, 10.5_R8] * DEGREE
-  lat = [0.5_R8, 0.2_R8, 10.5_R8, -89.75_R8, 90.0_R8, -90.0_R8, 10.5_R8] * DEGREE
-  val = [2.0_R8, 4.0_R8, 7.0_R8, 1.0_R8, 3.0_R8, 5.0_R8, 100.0_R8]
-  call bin_cells_local(NCEL - 1, lon, lat, val, total, cont)
-  call check('bin: duas células na caixa (1, 91), soma', total(1, 91), 6.0_R8)
-  call check('bin: duas células na caixa (1, 91), contagem', cont(1, 91), 2.0_R8)
-  call check('bin: longitude -0,5° vai para a caixa 360', total(360, 101), 7.0_R8)
-  call check('bin: longitude 180,25°, latitude -89,75°', total(181, 1), 1.0_R8)
-  call check('bin: latitude 90° presa na linha 180', total(46, 180), 3.0_R8)
-  call check('bin: latitude -90° na linha 1', total(46, 1), 5.0_R8)
-  call check('bin: célula além de n não conta', cont(11, 101), 0.0_R8)
-  call check('bin: contagem total igual a n', sum(cont), 6.0_R8)
-  call check('bin: soma total', sum(total), 22.0_R8)
+  ! --- cell_boxes_east0 e cell_boxes_west180 -------------------------------
+  lon = [0.5_R8, 0.7_R8, -0.5_R8, 180.25_R8, 45.5_R8, 45.5_R8] * DEGREE
+  lat = [0.5_R8, 0.2_R8, 10.5_R8, -89.75_R8, 90.0_R8, -90.0_R8] * DEGREE
+  box = cell_boxes_east0(lon, lat, ATM_NX, ATM_NY)
+  call check('caixa 0°: duas células na caixa (1, 91)', real(box(1), R8), box_number(1, 91))
+  call check('caixa 0°: a segunda também', real(box(2), R8), box_number(1, 91))
+  call check('caixa 0°: longitude -0,5° vai para a 360', real(box(3), R8), box_number(360, 101))
+  call check('caixa 0°: longitude 180,25°, latitude -89,75°', real(box(4), R8), box_number(181, 1))
+  call check('caixa 0°: latitude 90° presa na linha 180', real(box(5), R8), box_number(46, 180))
+  call check('caixa 0°: latitude -90° na linha 1', real(box(6), R8), box_number(46, 1))
+  box = cell_boxes_west180(lon, lat, ATM_NX, ATM_NY)
+  call check('caixa -180°: longitude 0,5° na 181', real(box(1), R8), box_number(181, 91))
+  call check('caixa -180°: longitude -0,5° na 180', real(box(3), R8), box_number(180, 101))
+  call check('caixa -180°: longitude 180,25° na 1', real(box(4), R8), box_number(1, 1))
 
-  ! --- pack_touched_boxes e add_packed_boxes -------------------------------
-  ! um PET: o pacote devolve as mesmas somas e contagens
-  buf = total
-  call pack_touched_boxes(total, cont, packed)
-  call check('pack: uma coluna por caixa com células', real(size(packed, 2), R8), 5.0_R8)
-  call add_packed_boxes(packed, total, cont)
-  call check('pack: somas preservadas', maxval(abs(total - buf)), 0.0_R8)
-  call check('pack: contagens preservadas', sum(cont), 6.0_R8)
+  ! --- sum_cells_by_slot ----------------------------------------------------
+  call sum_cells_by_slot([1, 1, 3], reshape([2.0_R8, 4.0_R8, 7.0_R8, 10.0_R8, 20.0_R8, 30.0_R8], [3, 2]), sums)
+  call check('soma: duas células na mesma posição', sums(1, 1), 6.0_R8)
+  call check('soma: segundo campo', sums(2, 1), 30.0_R8)
+  call check('soma: posição sem célula', sums(1, 2), 0.0_R8)
+  call check('soma: uma célula', sums(2, 3), 30.0_R8)
 
-  ! três PETs com células na mesma caixa, a última da grade; o segundo
-  ! também tem uma célula na caixa (1, 1)
-  allocate(packed_pets(PACK_SIZE, 0))
-  call append_pet(1.0e16_R8, .false.)
-  call append_pet(1.0_R8, .true.)
-  call append_pet(-1.0e16_R8, .false.)
-  call add_packed_boxes(packed_pets, total, cont)
-  call check('soma: ordem crescente de PET', total(ATM_NX, ATM_NY), 0.0_R8)
-  call check('soma: contagem de três PETs', cont(ATM_NX, ATM_NY), 3.0_R8)
-  call check('soma: caixa de um só PET', total(1, 1), 1.0_R8)
-  call check('soma: demais caixas sem contagem', sum(cont), 4.0_R8)
-
-  ! nenhum PET com células
-  cont = 0.0_R8
-  call pack_touched_boxes(total, cont, packed)
-  call add_packed_boxes(packed, total, cont)
-  call check('soma: sem células, grade zerada', maxval(abs(total)), 0.0_R8)
+  ! --- mean_by_box ----------------------------------------------------------
+  ! caixa 4: um valor de cada um de três PETs, nessa ordem; caixa 2: duas
+  ! células de um PET
+  call mean_by_box([4, 4, 2, 4], reshape([1.0e16_R8, 3.0_R8, 1.0_R8, 6.0_R8, 5.0_R8, 8.0_R8, &
+                                          -1.0e16_R8, 9.0_R8], [2, 4]), [0, 2, 0, 3], means)
+  call check('média: soma em ordem crescente de PET', means(1, 4), 0.0_R8)
+  call check('média: três PETs', means(2, 4), 6.0_R8)
+  call check('média: duas células', means(1, 2), 2.5_R8)
+  call check('média: caixa sem célula fica com zero', means(1, 1), 0.0_R8)
 
   ! --- fill_empty_bins -----------------------------------------------------
   call field_with_holes(buf, cont)
@@ -128,26 +116,11 @@ program test_atm_grid
 
 contains
 
-  !> Acrescenta a packed_pets as caixas de mais um PET: value na última caixa
-  !! da grade e, se in_first_box, também na primeira.
-  subroutine append_pet(value, in_first_box)
-    real(R8), intent(in) :: value
-    logical,  intent(in) :: in_first_box
-    real(R8), allocatable :: pet_count(:,:), pet_packed(:,:), pet_sum(:,:)
-
-    allocate(pet_sum(ATM_NX, ATM_NY), pet_count(ATM_NX, ATM_NY))
-    pet_sum   = 0.0_R8
-    pet_count = 0.0_R8
-    pet_sum(ATM_NX, ATM_NY)   = value
-    pet_count(ATM_NX, ATM_NY) = 1.0_R8
-    if (in_first_box) then
-      pet_sum(1, 1)   = value
-      pet_count(1, 1) = 1.0_R8
-    end if
-    call pack_touched_boxes(pet_sum, pet_count, pet_packed)
-    packed_pets = reshape([packed_pets, pet_packed], &
-                          [PACK_SIZE, size(packed_pets, 2) + size(pet_packed, 2)])
-  end subroutine append_pet
+  !> Posição column-major da caixa (ig, jg) na grade de 1 grau.
+  pure real(R8) function box_number(ig, jg)
+    integer, intent(in) :: ig, jg
+    box_number = real((jg - 1) * ATM_NX + ig, R8)
+  end function box_number
 
   !> Campo f(i, j) = i + 1000 j com contagem 1, exceto em quatro caixas vazias.
   subroutine field_with_holes(b, c)

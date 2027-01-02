@@ -327,7 +327,7 @@ contains
     ! por exatamente dt_coupling antes de core_run.
     ! Avança o stop time do relógio interno do MONAN-A (atm_state%domain%clock),
     ! independente do relógio ESMF do driver. Controla quantos passos
-    ! internos (dt_atm) core_run integra por chamada a mpas_atm_run.
+    ! internos (config_dt) core_run integra por chamada a mpas_atm_run.
     call mpas_advance_stop_time(atm_state%domain%clock, dt_coupling)
 
     ! Ativa mpas_log_info → domain%logInfo antes de core_run.
@@ -335,7 +335,7 @@ contains
     ! Sem isso, mpas_log_write dentro de core_run derreferencia null → SIGSEGV.
     if (associated(atm_state%domain%logInfo)) mpas_log_info => atm_state%domain%logInfo
 
-    ! Avança o núcleo: integra passos internos de dt_atm, escreve I/O
+    ! Avança o núcleo: integra passos de config_dt, escreve I/O
     ! via SMIOL conforme streams.atmosphere.
     ! core_run é INTEGER FUNCTION.
     ierr = atm_state%domain%core%core_run(atm_state%domain)
@@ -426,13 +426,13 @@ contains
   !!
   !! Custo: uma troca de halo por campo por janela de acoplamento, sobre
   !! campos 1D de nCells; desprezível ao lado de um passo de física, e pago
-  !! uma vez por dt_coupling, não por dt_atm.
+  !! uma vez por dt_coupling, não por config_dt.
   !!
   !! Limite: isto não trata a duplicação de células na malha ESMF da
   !! atmosfera (max_dup=2, avg_dup=1.35 no diagnóstico de
-  !! mpas_cell_binning), em que a mesma célula física recebe contribuição
+  !! mpas_adapter.F90), em que a mesma célula física recebe contribuição
   !! do regrid em mais de um PET; isso é assunto do cap
-  !! (mpas_cap_MONAN.F90 e mpas_cell_binning.F90).
+  !! (mpas_cap_MONAN.F90 e mpas_grid_exchange.F90).
   subroutine exchange_surface_halos(sfcInputPool, diag_physicsPool)
     type(mpas_pool_type), pointer :: sfcInputPool
     type(mpas_pool_type), pointer :: diag_physicsPool

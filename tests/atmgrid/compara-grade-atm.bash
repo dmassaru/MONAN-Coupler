@@ -9,7 +9,7 @@
 # de trabalho na nova, para que uma etapa possa mudar a interface do cap) e
 # o executa com processos MPI e células
 # sintéticas. O programa chama mpas_export duas vezes, o que exercita
-# state_set_field_1d e map_cells_to_regular_grid (soma e contagem por caixa,
+# a passagem das células à grade (soma e contagem por caixa,
 # soma reprodutível entre PETs, média, preenchimento de caixas vazias e cópia
 # para a grade local), e grava os campos reunidos no PET 0. Os arquivos
 # gravados, as mensagens de diagnóstico do log do ESMF e a linha de
@@ -18,6 +18,9 @@
 # bit, nas duas versões. As mensagens da versão anterior passam antes pelas
 # traduções de texto de tests/log-traduzido.sed, e a severidade não entra
 # na comparação.
+#
+# Depois executa, só na versão atual, test_grid_exchange.F90: a troca nos dois
+# sentidos contra valores esperados, com a grade de 1 e de 0,5 grau.
 #
 # Uso (na raiz do repositório):
 #   ESMFMKFILE=/caminho/esmf.mk tests/atmgrid/compara-grade-atm.bash REV [SAIDA]
@@ -103,7 +106,7 @@ else
   echo "  saída DIFERE   cobertura das células"; difere=1
 fi
 # Mensagens de diagnóstico e de erro no log do ESMF, sem data, hora e severidade
-padrao='DIAG cell_binning fill|ERROR|WARNING|state_set_field_1d|mpas_export'
+padrao='DIAG cell_binning fill|ERROR|WARNING|state_set_field|mpas_export'
 for pet in "${SAIDA}"/antiga/run/PET*.teste_grade_atm; do
   nome=$(basename "${pet}")
   if diff -q <(traduzido "${pet}" | grep -E "${padrao}" | mensagem) \
@@ -111,6 +114,26 @@ for pet in "${SAIDA}"/antiga/run/PET*.teste_grade_atm; do
     echo "  log igual      ${nome} ($(grep -cE "${padrao}" "${pet}") linhas)"
   else
     echo "  log DIFERE     ${nome}"; difere=1
+  fi
+done
+# Troca nos dois sentidos contra valores esperados
+( cd "${SAIDA}/nova" || exit 2
+  # shellcheck disable=SC2086
+  ${FC} ${EINC} -I. -ffree-line-length-none -fallow-argument-mismatch -O2 -ffp-contract=off \
+    -c "${RAIZ}/tests/atmgrid/test_grid_exchange.F90" -o test_grid_exchange.o &&
+  # shellcheck disable=SC2086
+  ${FC} -o test_grid_exchange test_grid_exchange.o \
+    $(objetos "${RAIZ}" "${RAIZ}/tests/atmgrid/test_grid_exchange.F90") ${ELIB} $(nf-config --flibs) -fopenmp
+) > "${SAIDA}/liga_troca.txt" 2>&1 \
+  || { cat "${SAIDA}/liga_troca.txt"; echo "ERRO: ligação de test_grid_exchange" >&2; exit 2; }
+for res in 1.0 0.5; do
+  dir="${SAIDA}/nova/troca-${res}"; mkdir -p "${dir}"
+  printf '&nuopc_atm\n  exchange_res_deg = %s\n/\n' "${res}" > "${dir}/nuopc.input"
+  ( cd "${dir}" && ${MPIRUN} -n "${NP}" ../test_grid_exchange > troca.log 2>&1 )
+  if [[ $? -eq 0 ]] && grep -q 'TODOS OS TESTES PASSARAM' "${dir}/troca.log"; then
+    echo "  valor esperado troca com grade de ${res} grau ($(grep -c '^PASSOU' "${dir}/troca.log") casos)"
+  else
+    tail -15 "${dir}/troca.log"; echo "  FALHOU         troca com grade de ${res} grau"; difere=1
   fi
 done
 if [[ ${difere} -eq 0 ]]; then echo "RESULTADO: grade do cap atmosférico idêntica"; else echo "RESULTADO: há diferenças"; fi

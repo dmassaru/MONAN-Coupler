@@ -40,7 +40,10 @@ module mpas_cap_MONAN_mod
   use mpas_adapter_mod,     only : mpas_import,         &
                                     mpas_export,         &
                                     mpas_create_grid,    &
+                                    mpas_exchange_plan,  &
+                                    owned_cells,         &
                                     state_diagnose
+  use mpas_grid_exchange_mod, only : exchange_plan_t
   use mpas_veg_exchange_mod, only : mpas_veg_export, mpas_veg_import
 
   use mpas_cap_netcdf_mod,  only : export_write_netcdf, &
@@ -82,6 +85,7 @@ module mpas_cap_MONAN_mod
     type(mpas_atm_state_type),     pointer :: atm_state  => null()
     type(atm_ocean_boundary_type), pointer :: atm_bnd    => null()
     type(ESMF_Grid) :: grid   !< grade regular de troca do cap
+    type(exchange_plan_t) :: plan   !< troca entre as células e a grade
     !> Gravador monan_export_*.nc: grade de saída, coordenadas e campos
     !! MPAS guardados. Configurado em InitializeRealize.
     type(mpas_diag_export_t) :: diag_export
@@ -286,7 +290,11 @@ contains
       return
     end if
 
-    ! 4. Coordenadas NetCDF (MPI_Allgather após SMIOL; seguro)
+    ! 4. Plano da troca entre as células e a grade (coletivas após SMIOL)
+    call mpas_exchange_plan(st%grid, st%atm_public, st%plan, rc)
+    if (ChkErr(rc, __LINE__, u_FILE_u)) return
+
+    ! 5. Coordenadas NetCDF (MPI_Allgather após SMIOL; seguro)
       ! usar nCellsSolve (células próprias sem halos) para que a soma
       ! global em netcdf_init_coords seja exatamente 40962 (não 83897 com halos).
       n_local = st%atm_public%nCellsSolve
@@ -338,10 +346,10 @@ contains
            line=__LINE__, file=u_FILE_u, rcToReturn=rc)
       return
     end if
-    call mpas_export(st%diag_export, st%atm_public, exportState, rc)
+    call mpas_export(st%diag_export, st%atm_public, st%plan, exportState, rc)
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
     if (veg_exchange_due(cfg_veg, 0)) then
-      call mpas_veg_export(st%atm_public, cfg_veg%fields_in, exportState, rc)
+      call mpas_veg_export(st%atm_public, st%plan, cfg_veg%fields_in, exportState, rc)
       if (ChkErr(rc, __LINE__, u_FILE_u)) return
     end if
     call NUOPC_CompAttributeSet(gcomp, &
@@ -392,9 +400,8 @@ contains
     ! nCells inclui células halo de PETs vizinhos, que podem conter valores não
     ! inicializados ou de outra região geográfica, corrompendo os campos importados.
     call trace_enter(COMP_ATM//':import')
-    call mpas_import(st%diag_clock, importState, st%atm_bnd, &
-         merge(st%atm_public%nCellsSolve, st%atm_public%nCells, &
-               st%atm_public%nCellsSolve > 0), rc, &
+    call mpas_import(st%diag_clock, importState, st%atm_bnd, st%plan, &
+         owned_cells(st%atm_public), rc, &
          st%atm_public%lonCell, st%atm_public%latCell)
     call trace_exit(COMP_ATM//':import')
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
@@ -411,7 +418,7 @@ contains
       return
     end if
     call trace_enter(COMP_ATM//':export')
-    call mpas_export(st%diag_export, st%atm_public, exportState, rc)
+    call mpas_export(st%diag_export, st%atm_public, st%plan, exportState, rc)
     call trace_exit(COMP_ATM//':export')
     if (ChkErr(rc, __LINE__, u_FILE_u)) return
     call export_vegetation(st, exportState, rc)
@@ -448,7 +455,7 @@ contains
     rc = ESMF_SUCCESS
     if (.not. veg_exchange_due(cfg_veg, (st%step_count - 1)*cfg_dt_coupling)) return
     call trace_enter(COMP_ATM//':veg_import')
-    call mpas_veg_import(importState, cfg_veg%fields_out, st%atm_public, rc)
+    call mpas_veg_import(importState, st%plan, cfg_veg%fields_out, rc)
     call trace_exit(COMP_ATM//':veg_import')
   end subroutine import_vegetation
 
@@ -465,7 +472,7 @@ contains
     rc = ESMF_SUCCESS
     if (.not. veg_exchange_due(cfg_veg, st%step_count*cfg_dt_coupling)) return
     call trace_enter(COMP_ATM//':veg_export')
-    call mpas_veg_export(st%atm_public, cfg_veg%fields_in, exportState, rc)
+    call mpas_veg_export(st%atm_public, st%plan, cfg_veg%fields_in, exportState, rc)
     call trace_exit(COMP_ATM//':veg_export')
   end subroutine export_vegetation
 

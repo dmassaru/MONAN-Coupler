@@ -472,7 +472,7 @@ Não há arquivo de dados nem gerador de números. Os campos são cópias de var
 
 Os valores são reais e mudam no espaço e a cada troca, mas se repetem: com 20 campos, há só 4 conteúdos distintos. No dicionário de campos, eles aparecem como adimensionais (unidade `1`), com os nomes `Sv_a2v_01` a `Sv_a2v_20`, porque nenhum tem significado próprio. Uma variável que o modelo não forneça vira zero.
 
-**2. Caminho até o VEG.** Cada campo sai das células próprias do PET, sem halo, pela rotina dos campos reais (`state_set_field_1d` e `map_cells_to_regular_grid`): média das células de cada caixa de 1° e preenchimento das caixas vazias com a média das vizinhas. O conector `MPAS-TO-VEG` leva o resultado a uma grade igual (360 × 180, a mesma divisão entre PETs), com interpolação bilinear. Como as duas grades coincidem, o valor não muda. O custo dessa etapa é o mesmo de um campo real, porque não depende dos valores.
+**2. Caminho até o VEG.** Cada campo sai das células próprias do PET, sem halo, pela rotina dos campos reais (`state_set_fields` e `cells_to_grid`): média das células de cada caixa de 1° e preenchimento das caixas vazias com a média das vizinhas. O conector `MPAS-TO-VEG` leva o resultado a uma grade igual (360 × 180, a mesma divisão entre PETs), com interpolação bilinear. Como as duas grades coincidem, o valor não muda. O custo dessa etapa é o mesmo de um campo real, porque não depende dos valores.
 
 **3. A carga** (`relax`, `src/caps/veg/veg_synthetic_load.F90`). Em cada caixa da grade, com *x* igual ao valor do primeiro campo de ida (temperatura a 2 m), `veg_load` passos de:
 

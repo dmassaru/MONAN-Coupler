@@ -4,8 +4,9 @@
 Uso: resume_custo_campo.py custo_campo.txt
 
 Valores em ms por campo. A ida usa o PET mais lento, e a volta o mais rápido,
-como o extrai_custo_veg.py. As etapas usam o mais lento. Código de saída 1 se
-falta alguma rodada, se uma falhou ou se o protótipo difere do cap.
+como o extrai_custo_veg.py. "Juntos" são os campos numa só troca, como no
+acoplado. Código de saída 1 se falta alguma rodada, se uma falhou ou se os
+campos juntos e um a um dão valores diferentes.
 Escrito para o Python 3.6 da Jaci.
 """
 import sys
@@ -25,7 +26,7 @@ def le(caminho):
             elif c[0] == 'DIFERENTES' and atual:
                 conferidos.add(atual)
                 if int(c[4]) != 0:
-                    problemas.append('protótipo difere do cap em %s: %s valores' % (atual, c[4]))
+                    problemas.append('campos juntos e um a um diferem em %s: %s valores' % (atual, c[4]))
             elif c[0] == 'FALHOU':
                 problemas.append('rodada falhou: ' + ' '.join(c[1:]))
             elif c[0] == 'FIM':
@@ -41,22 +42,18 @@ def main():
         print(__doc__)
         return 2
     casos, problemas = le(sys.argv[1])
-    cabecalho = ['Grade', 'PETs', 'PETs/nó', 'Ida, cap', 'Ida, protótipo', 'Volta, cap', 'Volta, protótipo']
-    etapas = sorted({e for c in casos.values() for e in c if e[-1] != '0' and e.split('_')[1].isdigit()})
+    cabecalho = ['Grade', 'PETs', 'PETs/nó', 'Ida, juntos', 'Ida, um a um', 'Volta, juntos', 'Volta, um a um']
     print('| ' + ' | '.join(cabecalho) + ' |')
     print('|' + ' ---: |' * len(cabecalho))
-    validos = [(k, c) for k, c in casos.items() if 'volta_prototipo' in c]
-    for (grade, pets, ppn), c in validos:
-        valores = [c['ida_real'][1], c['ida_prototipo'][1], c['volta_real'][0], c['volta_prototipo'][0]]
+    for (grade, pets, ppn), c in casos.items():
+        if 'volta_um_a_um' not in c:
+            continue
+        valores = [c['ida_juntos'][1], c['ida_um_a_um'][1], c['volta_juntos'][0], c['volta_um_a_um'][0]]
         print('| %s | %d | %d | ' % (grade, pets, ppn) + ' | '.join('%.2f' % v for v in valores) + ' |')
-    print('\n| Etapa | ' + ' | '.join('%s, %d, %d' % k for k, _ in validos) + ' |')
-    print('|' + ' ---: |' * (len(validos) + 1))
-    for e in etapas:
-        print('| %s | ' % e + ' | '.join('%.2f' % c[e][1] for _, c in validos) + ' |')
     for p in problemas:
         print('ATENÇÃO: ' + p)
     if not problemas:
-        print('\nTodas as %d rodadas completas; protótipo igual ao cap, bit a bit.' % len(casos))
+        print('\nTodas as %d rodadas completas; campos juntos e um a um iguais, bit a bit.' % len(casos))
     return 1 if problemas or not casos else 0
 
 
