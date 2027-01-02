@@ -41,6 +41,9 @@ readonly LOG_RUN="logs/esmApp_run.log"
 readonly LOG_ATM="log.atmosphere.0000*.out"
 readonly CONFIG_FILE="nuopc.input"
 readonly SETENV_SCRIPT="setenv-gnu.bash"
+# Maior total de PETs com rodadas completas no modo padrão da rede Slingshot.
+# Acima dele, o job usa FI_CXI_RX_MATCH_MODE=hybrid (ver _modo_rede).
+readonly REDE_PETS_MODO_PADRAO=552
 
 # Raiz do MONAN-Coupler (run/, install/, lib/, mod/, bin/). Por padrão é a pasta
 # que contém este script; ao executar de um diretório de experimento separado
@@ -122,6 +125,17 @@ _exit_reason() {
     143) echo "SIGTERM — PBS encerrou o job (walltime, memória ou qdel)" ;;
     *)   echo "sinal $(( $1 - 128 )) (exit=$1)" ;;
   esac
+}
+
+# Modo de recepção da rede Slingshot para $1 PETs; vazio = padrão do sistema.
+# Com 1064 PETs, no modo padrão, 2 de 3 rodadas abortaram na primeira troca
+# ("LE resources not recovered during flow control"): a placa de rede esgotou
+# a lista de recepções em hardware. Em hybrid, ela passa para software quando a
+# lista enche. Um valor já exportado em FI_CXI_RX_MATCH_MODE tem precedência.
+_modo_rede() {
+  if [[ -n "${FI_CXI_RX_MATCH_MODE:-}" ]]; then echo "${FI_CXI_RX_MATCH_MODE}"
+  elif (( $1 > REDE_PETS_MODO_PADRAO )); then echo "hybrid"
+  fi
 }
 
 # =============================================================================
@@ -298,6 +312,7 @@ if [[ -n "${PBS_O_WORKDIR:-}" ]]; then
   printf "  %-15s = coupling_mode=%s  pet_layout=%s\n" \
                              "ACOPL"         "${CM_JOB,,}" "${PL_JOB,,}"
   printf "  %-15s = %s\n"    "PETs"          "${NPES}"
+  printf "  %-15s = %s\n"    "Rede"          "FI_CXI_RX_MATCH_MODE=${FI_CXI_RX_MATCH_MODE:-(padrão do sistema)}"
   printf "  %-15s = %s\n"    "Revisão"       "${BUILD_REV}"
   printf "  %-15s = %s\n"    "ESMF"          "${BUILD_ESMF}"
   printf "  %-15s = %s\n"    "Executável"    "${BUILD_EXE}"
@@ -625,6 +640,11 @@ Comparação controlada do SMT (mesmos PETs, mesma malha, mesma nuopc.input):
   bash run_esmApp.jaci -n 512 --ppn 512 --allow-smt \
                        -w 01:00:00                          # B: 1 nó de 512
 
+Rede (Slingshot): acima de 552 PETs no total, o job usa
+FI_CXI_RX_MATCH_MODE=hybrid. Para outro modo, exporte a variável antes de
+submeter (hardware, hybrid ou software):
+  FI_CXI_RX_MATCH_MODE=software bash run_esmApp.jaci -n 1064 --ppn-atm 128
+
 Limites por fila (qstat -Qf, 2026-08) — verificados antes do qsub:
   pesqextra  7680 PETs   30 nós   08:00:00   (padrão)
   pesqhigh   5120 PETs   20 nós   06:00:00
@@ -703,6 +723,10 @@ if [[ "${COMPILE_FIRST}" -eq 1 ]]; then
 fi
 
 # ── Verificação de pré-requisitos ─────────────────────────────────────────────
+case "${FI_CXI_RX_MATCH_MODE:-}" in
+  ""|hardware|hybrid|software) ;;
+  *) echo "ERRO: FI_CXI_RX_MATCH_MODE=${FI_CXI_RX_MATCH_MODE}: use hardware, hybrid ou software" >&2; exit 1 ;;
+esac
 echo "Verificando pré-requisitos (NPES=${NPES}, fila=${QUEUE})..."
 echo ""
 MISSING=0
@@ -1263,6 +1287,8 @@ if [[ "${PPN}" -gt "${PPN_PHYS}" ]]; then
 else
   printf "  %-8s: 1 rank por core físico (SMT ocioso)\n" "REGIME"
 fi
+REDE_MODO="$(_modo_rede "${NPES}")"
+printf "  %-8s: %s\n" "REDE" "${REDE_MODO:-padrão do sistema}"
 _queue_guard "${NNODES}" || exit 1
 # Guarda de memória por nó (só quando a mem é reservada).
 if [[ -n "${MEM_PER_NODE}" ]]; then
@@ -1310,7 +1336,8 @@ cat > "${PBS_SCRIPT}" << HEREDOC
 # ATM=${ATM_MODE_LABEL}  OCN=${OCN_MODE_LABEL}
 # Início=${START_DATE:-?}  Fim=${STOP_DATE:-?}  dt_coupling=${DT_COUP:-?}s
 # Diretório: ${WORKDIR}
-export COUPLER_ROOT=${COUPLER_ROOT}
+export COUPLER_ROOT=${COUPLER_ROOT}${REDE_MODO:+
+export FI_CXI_RX_MATCH_MODE=${REDE_MODO}}
 exec bash "${COUPLER_ROOT}/run/run_esmApp.jaci"
 HEREDOC
 

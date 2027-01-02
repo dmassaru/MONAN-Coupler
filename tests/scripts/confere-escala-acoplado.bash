@@ -226,8 +226,15 @@ modo() { roda "${H}/p1024/rep1/C1" FI_CXI_RX_MATCH_MODE=hybrid && grep -qx 'rede
     "${H}/p1024/rep1/C1/esmApp-integrado.pbs"; }
 passa "modo hybrid no .pbs, antes do exec, e no benchmark.info" modo
 padrao() { roda "${A}/p1024/rep3/C1" && grep -q ESMF_RUNTIME_PROFILE=ON "${A}/p1024/rep3/C1/esmApp-integrado.pbs" &&
-  ! grep -q FI_CXI "${A}/p1024/rep3/C1/esmApp-integrado.pbs" "${A}/p1024/rep3/benchmark.info"; }
-passa "sem a variável, nada muda no job" padrao
+  [[ $(grep -c '^export FI_CXI_RX_MATCH_MODE=hybrid$' "${A}/p1024/rep3/C1/esmApp-integrado.pbs") -eq 1 ]] &&
+  grep -qx 'rede_modo=hybrid' "${A}/p1024/rep3/benchmark.info"; }
+passa "sem a variável, 1064 PETs usam hybrid" padrao
+rede() {   # rede DIR PETS LINHA_ESPERADA [VAR=valor]: o que o --check anuncia
+  (cd "$1" && env "${@:4}" ESMAPP_BIN="${T}/esmApp" COUPLER_ROOT="${RAIZ}" \
+    bash "${RAIZ}/run/run_esmApp.jaci" -n "$2" --ppn-atm 128 --check) > "${T}/check" 2>&1 && grep -q "REDE *: $3\$" "${T}/check" ||
+    { tail -5 "${T}/check"; return 1; }; }
+passa "552 PETs ficam no modo padrão" rede "${A}/p0512/rep1/C1" 552 "padrão do sistema"
+passa "a variável exportada tem precedência" rede "${A}/p1024/rep2/C1" 1064 software FI_CXI_RX_MATCH_MODE=software
 recusa "recusa modo desconhecido" "use hardware, hybrid ou software" env FI_CXI_RX_MATCH_MODE=hibrido \
   bash -c "cd '${A}/p1024/rep2/C1' && bash '${RAIZ}/tools/benchmark/custo-base/roda-c1-perfil.sh' -n 1064"
 

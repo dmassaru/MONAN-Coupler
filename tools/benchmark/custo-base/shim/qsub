@@ -6,8 +6,7 @@
 # variáveis da diretiva '#PBS -v' (MPAS_NPES, REPRO_MPI, ESMAPP_BIN). As
 # variáveis do perfil do ESMF (ESMF_RUNTIME_PROFILE*) não chegariam ao
 # mpiexec. Este intermediário insere os 'export' no .pbs, logo antes da
-# linha 'exec bash ...' (e o de FI_CXI_RX_MATCH_MODE, se definida: ver o
-# roda-c1-perfil.sh), e entrega o arquivo ao qsub verdadeiro. Assim o
+# linha 'exec bash ...', e entrega o arquivo ao qsub verdadeiro. Assim o
 # benchmark funciona sem alterar o run_esmApp.jaci.
 #
 # Uso: o roda-c1-perfil.sh põe o diretório shim/ à frente no PATH. Não
@@ -40,8 +39,6 @@ if [[ -f "${pbs}" ]] && ! grep -q '^# BENCH-PERFIL' "${pbs}"; then
   [[ -n "${ESMF_RUNTIME_PROFILE_PETLIST:-}" ]] && \
     bloco+="export ESMF_RUNTIME_PROFILE_PETLIST=\"${ESMF_RUNTIME_PROFILE_PETLIST}\"\n"
   [[ -n "${BENCH_ROTULO:-}" ]] && bloco+="export BENCH_ROTULO=${BENCH_ROTULO}\n"
-  [[ -n "${FI_CXI_RX_MATCH_MODE:-}" ]] && \
-    bloco+="export FI_CXI_RX_MATCH_MODE=${FI_CXI_RX_MATCH_MODE}\n"
   sed -i "0,/^exec bash/s//${bloco//\//\\/}exec bash/" "${pbs}"
   echo "shim/qsub: perfil do ESMF inserido em ${pbs}" >&2
 fi
