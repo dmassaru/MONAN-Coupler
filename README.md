@@ -185,6 +185,8 @@ Cada diagnóstico tem a sua chave:
 
 Os três ficam ligados na validação, que compara esses arquivos.
 
+Só o `mom6_import_*.nc` segue a resolução da grade de troca (`exchange_res_deg`). Os outros dois usam `grid_res_deg`, de `&nuopc_netcdf` (1° por padrão), e são suavizados; não os use para avaliar o detalhe dos campos trocados em 0,5°. Ver os defeitos conhecidos em [`docs/estado-do-projeto.md`](docs/estado-do-projeto.md), seção 6.
+
 A chave `log_level` do `&nuopc_driver` escolhe quais mensagens do acoplador vão para os logs do ESMF:
 
 | `log_level` | O que é gravado |
