@@ -159,10 +159,10 @@ Trabalho à parte da refatoração, no fork `dmassaru/MONAN-Coupler` (ramo `deve
 | componente sintético de vegetação (`VEG`, `&nuopc_veg`) | desligado por padrão; PASS com ele desligado e com 20 campos em cada sentido (152 PETs, 25/12/2026); PASS com 20 campos também com 164 PETs (26/12/2026) |
 | divisão de PETs | resultados principais com 128 + 32 + 4 (164), que equilibra atmosfera e oceano; os de 152 ficam como referência |
 | C0 e C1, custo base | medidos, três rodadas de cada, com 164 e com 152 PETs |
-| C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos, com 164 e com 152 PETs; seis rodadas repetidas em 01/01/2027 com a exportação otimizada do cap: 6 campos custam 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s |
+| C2, vegetação sintética | medido, uma rodada de cada um dos dez experimentos, com 164 e com 152 PETs; seis rodadas repetidas em 01/01/2027 com a exportação otimizada do cap: 6 campos custam 0,3 s por dia a cada 3600 s e 1,9 s a cada 600 s. A 60 km, com troca em 0,5° e 512 PETs: 2,3 s a cada 3600 s e 29,5 s a cada 300 s (`escala-mpas/README.md`, seção 6.4) |
 | janela operacional | 2 horas e 30 nós, com o MONAN a 60 km: estimativa de 27 a 39 dias simulados com 656 PETs; atmosfera e cap medidos, oceano estimado (README do benchmark, seção 10.4); faltam a grade do MOM6 e do SIS2 e o prazo de previsão |
 | grade de troca configurável | `exchange_res_deg` (`&nuopc_atm`), 1° por padrão, validada bit a bit na Jaci a 120 e a 60 km. Para 60 km, adotada a troca em 0,5° com a rota `atm2ocn` conservativa (linha de base `ACOP60-T05C-P0512`) |
-| onde pôr a vegetação | direção preliminar: o custo da troca não exclui mais o acoplador, mesmo a cada passo da atmosfera; falta à vegetação um intervalo de troca próprio, menor que o do oceano. A vegetação no núcleo não foi medida (README do benchmark, seção 11) |
+| onde pôr a vegetação | direção preliminar: acoplador viável de hora em hora, a 120 e a 60 km. A cada passo da atmosfera, a troca custa 2,5 % da atmosfera a 120 km e 23 % a 60 km com 512 PETs, o que favorece o núcleo para processos rápidos; falta à vegetação um intervalo de troca próprio, menor que o do oceano. A vegetação no núcleo não foi medida (README do benchmark, seção 11) |
 | modelo real de vegetação | ainda não definido |
 
 Método e resultados em [`../tools/benchmark/custo-base/README.md`](../tools/benchmark/custo-base/README.md). Instalação na Jaci: `/p/projetos/gta/daniel.massaru/bench-acoplamento/Coupler-Install/MONAN-Coupler`.
