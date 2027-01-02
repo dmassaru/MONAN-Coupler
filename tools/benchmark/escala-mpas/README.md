@@ -159,6 +159,7 @@ Na Jaci (01/01/2027), a validação de 1° deu PASS, com 73 arquivos iguais, a 1
 | 512 | 0,5°, conservativa (2 rodadas) | 7,8 | 2,7 | 3,1 | 8,0 | 0,27 | 36,0 | 173,0 | 45,7 |
 | 1024 | 1° | 5,0 | 2,6 | 0,4 | 3,2 | 1,13 | 33,7 | 111,6 | 43,3 |
 | 1024 | 0,5° | 8,8 | 3,6 | 3,2 | 8,7 | 1,09 | 38,0 | 121,4 | 53,2 |
+| 1024 | 0,5°, conservativa | 8,7 | 3,5 | 3,2 | 8,8 | 1,60 | 38,9 | 122,1 | 53,8 |
 
 A janela de 2 horas não muda (39 dias com 512 PETs e 74 com 1024; 27 e 51 com margem de 30 %), porque quem limita a conta é o oceano na resolução final, que é estimado. A conta supõe 11 s por dia para o mediador; em 0,5°, ele já leva 8,3 a 8,7 s com o oceano atual, e um oceano maior pode passar dos 11 s.
 
@@ -212,7 +213,7 @@ Perda que a correção evita, calculada pelo `mede_rota_oceano.py` com os campos
 
 Em um dia, o efeito no estado é pequeno: com e sem a correção, a TSM entregue à atmosfera tem RMS de 0,05 K e viés perto de zero. Uma rodada de um dia não mostra o efeito acumulado.
 
-**Validação na Jaci (01/01/2027, commit `dd65a9b`).** Em 1° a 60 km, com 512 PETs na atmosfera: PASS contra a `ACOP60-P0512`, 73 arquivos iguais. Em 0,5° com a rota conservativa: linha de base nova, **`ACOP60-T05C-P0512`** (512 + 36 + 4 PETs), e a repetição deu PASS, 73 arquivos iguais. É a configuração adotada para as rodadas a 60 km. Com 1024 PETs, a rota conservativa não foi medida.
+**Validação na Jaci (01/01/2027, commit `dd65a9b`).** Em 1° a 60 km, com 512 PETs na atmosfera: PASS contra a `ACOP60-P0512`, 73 arquivos iguais. Em 0,5° com a rota conservativa: linha de base nova, **`ACOP60-T05C-P0512`** (512 + 36 + 4 PETs), e a repetição deu PASS, 73 arquivos iguais. É a configuração adotada para as rodadas a 60 km. Com 1024 PETs (três rodadas em 02/01/2027, modo `hybrid`), o total é de 122,1 s por dia, contra 121,4 com o vizinho mais próximo; a diferença é de 0,6 %, e a maior parte está na inicialização (38,9 contra 38,0 s). Essas rodadas não têm linha de base própria.
 
 A rota também leva So_t, Sx_tsfc, a máscara, a rugosidade e os fluxos do gelo: trocar o método muda o oceano, o gelo e a atmosfera. O padrão do acoplador não muda (1°, vizinho mais próximo).
 
