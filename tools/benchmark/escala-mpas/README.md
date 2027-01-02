@@ -225,7 +225,24 @@ bash $COUPLER_ROOT/tools/dev/compara-linha-base.bash -l ACOP60-T05C-P0512 -o $RE
 
 ### 6.4 Vegetação sintética a 60 km
 
-**Preparado em 02/01/2027, ainda não rodado na Jaci.** Mede o C2 (`../custo-base/README.md`, seção 9) com a atmosfera a 60 km e a troca em 0,5° conservativa. Substitui a conta atual, com 512 PETs e 6 campos em cada sentido: até 2 s por dia com troca a cada 3600 s e até 25 s a cada passo da atmosfera (300 s).
+Medido na Jaci em 02/01/2027: o C2 (`../custo-base/README.md`, seção 9) com a atmosfera a 60 km e a troca em 0,5° conservativa. Com 6 campos em cada sentido e troca de hora em hora: PASS contra a `ACOP60-T05C-P0512`, 73 arquivos iguais. Segundos por dia simulado, sem o cálculo da vegetação; C0 é a atmosfera sozinha com os mesmos PETs:
+
+| PETs da atmosfera | Campos | Troca | Cap | Conectores | Total no acoplador | Em relação a C0 | C2 − C1 no tempo total | Rodadas |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 6 + 6 | 3600 s | 2,1 | 0,1 | **2,3** | 1,8 % | +3,1 e +3,7 | 2 |
+| 512 | 20 + 20 | 3600 s | 7,2 | 0,2 | 7,3 | 5,7 % | +8,4 | 1 |
+| 512 | 6 + 6 | 300 s | 25,6 | 1,3 e 6,4 | **29,5** (26,8 e 32,2) | 23 % | +19,3 e +33,3 | 2 |
+| 1024 | 6 + 6 | 3600 s | 2,5 | 0,5 | 3,0 | 4,4 % | +0,8 | 1 |
+
+Totais de C1: 173,0 s (512, 3600 s), 249,5 s (512, 300 s, sem diagnósticos; 248,4 e 250,5) e 122,1 s (1024, 3600 s).
+
+1. **A estimativa ficou um pouco abaixo da medida.** Ela previa até 2 s de hora em hora e até 25 s a cada passo da atmosfera. O cap a confirma (2,1 e 25,6 s); os conectores levam os totais a 2,3 e 29,5 s.
+2. **Por campo e troca:** 0,0097 s na exportação e 0,0053 s na importação, sem parte fixa (três pontos, R² de 1,0000). A 120 km, com 128 PETs e troca em 1°, eram 0,0010 e 0,0004 s. Mudaram juntos a grade de troca, com 4 vezes mais pontos, o método de preenchimento e os PETs; o teste não separa os três efeitos.
+3. **A cada 300 s, as duas rodadas diferem em 14 s no total** (268,7 e 282,8 s), e só 5 s estão nos conectores da vegetação. O C2 − C1 dessa linha é, por isso, pouco preciso; o cap variou só 0,3 s.
+4. **Com 1024 PETs, o C2 − C1 não mede a vegetação:** atmosfera e oceano empatam (74,5 e 73,6 s), e a espera esconde quase todo o custo. A troca a cada 300 s não foi medida nesse ponto; por proporção, seriam cerca de 36 s por dia, metade da atmosfera sozinha.
+5. **A rodada de 1064 PETs usou o modo `hybrid` escolhido pelo `run_esmApp.jaci`,** sem a variável exportada, e terminou normalmente.
+
+Matriz e preparo:
 
 O `prepara_acoplado.py` ganhou três opções: `--veg IDA:VOLTA:CARGA`, `--dt-coupling S` e `--sem-diag`, que desliga os arquivos de diagnóstico do acoplador.
 
@@ -237,4 +254,4 @@ O `prepara_acoplado.py` ganhou três opções: `--veg IDA:VOLTA:CARGA`, `--dt-co
 | `v6-300` | 512 | 6 + 6 | 300 s | desligados | 2 | custo a cada passo da atmosfera |
 | `v6-1024` | 1024 | 6 + 6 | 3600 s | ligados | 1 | efeito dos PETs |
 
-As referências a cada 3600 s são as rodadas da seção 6.3. Com troca a cada 300 s, os diagnósticos dariam 288 arquivos de cada tipo, e a gravação esconderia o custo da troca; por isso ficam desligados nos dois lados da comparação. Extraia 512 e 1024 PETs em separado: o `extrai_custo_veg.py` ajusta a reta por `dt_coupling` e não distingue os PETs.
+As referências a cada 3600 s são as rodadas da seção 6.3. Com troca a cada 300 s, os diagnósticos dariam 288 arquivos de cada tipo, e a gravação esconderia o custo da troca; por isso ficaram desligados nos dois lados da comparação. Extraia 512 e 1024 PETs em separado: o `extrai_custo_veg.py` ajusta a reta por `dt_coupling` e não distingue os PETs.

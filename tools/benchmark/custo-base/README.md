@@ -508,18 +508,25 @@ Por isso, os tempos do cap e dos conectores valem para um modelo real que troque
 
 ## 10. O que muda com a resolução das grades
 
-Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). A atmosfera sozinha e o sistema acoplado, com o oceano na grade atual, foram medidos também a 60 km (`../escala-mpas/README.md`). O C2 e a grade fina do oceano não: o que se diz deles abaixo é estimativa.
+Os tempos deste documento valem para uma só configuração: malha da atmosfera com 40 962 células (cerca de 120 km), `config_dt` de 600 s, oceano de 180 × 155 pontos e troca numa grade regular de 1° (360 × 180). A atmosfera sozinha e o sistema acoplado, com o oceano na grade atual, foram medidos também a 60 km (`../escala-mpas/README.md`). O C2 também, com a troca em 0,5° (seção 6.4 do mesmo documento). A grade fina do oceano não: o que se diz dela abaixo é estimativa.
 
 | O que aumenta | Efeito esperado |
 | --- | --- |
 | malha da atmosfera, de 120 para 60 km, com os mesmos 128 PETs | 4 vezes mais células e o dobro de passos: até cerca de 8 vezes mais cálculo. O custo de cada troca quase não muda, porque a grade de 1° é a mesma, e passa a pesar menos em proporção |
 | PETs da atmosfera, para compensar a malha mais fina | com a exportação atual, o custo de cada troca quase não cresce: a 60 km, o cap vai de 4,0 s por dia com 128 PETs a 5,0 s com 1024. Com a anterior, ia de 9,5 a 49,5 s |
-| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo na difusão e na importação; exige mudar o código (ver abaixo). Não medido |
+| grade de troca, de 1° para 0,5° | 4 vezes mais pontos por campo na difusão e na importação. Medido a 60 km: o cap passa de 4,3 para 7,8 s por dia com 512 PETs, e cada campo da vegetação custa cerca de 10 vezes mais que a 120 km em 1° |
 | grade do oceano | o custo do cap da atmosfera não muda. As interpolações com o oceano crescem, a partir de um valor hoje pequeno. O oceano fica mais lento, e a divisão 128 + 32 + 4 deixa de ser equilibrada |
 
 ### 10.1 Exemplo: 6 campos em cada sentido
 
-Só a primeira linha foi medida por inteiro. Nas de 60 km, a atmosfera sozinha é medida, e a troca é calculada: exportação medida dos 13 campos ÷ 13 × 6, importação de 0,0004 s por campo e troca e conectores como no C2. As porcentagens são em relação à atmosfera sozinha:
+Na configuração de 60 km adotada, com troca em 0,5°, tudo foi medido, menos o valor marcado com ≈ (`../escala-mpas/README.md`, seção 6.4):
+
+| PETs da atmosfera, 60 km, troca em 0,5° | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada 300 s |
+| --- | ---: | ---: | ---: |
+| 512 | 127 | 2,3 s (1,8 %) | 29,5 s (23 %) |
+| 1024 | 68 | 3,0 s (4,4 %) | ≈ 36 s (53 %) |
+
+Em 1°, só a primeira linha da tabela seguinte foi medida por inteiro. Nas de 60 km, a atmosfera sozinha é medida, e a troca é calculada: exportação medida dos 13 campos ÷ 13 × 6, importação de 0,0004 s por campo e troca e conectores como no C2. As porcentagens são em relação à atmosfera sozinha:
 
 | Malha e PETs da atmosfera, troca em 1° | Atmosfera (s/dia) | Troca a cada 3600 s | Troca a cada passo da atmosfera |
 | --- | ---: | ---: | ---: |
@@ -528,11 +535,11 @@ Só a primeira linha foi medida por inteiro. Nas de 60 km, a atmosfera sozinha �
 | 60 km, 512 PETs | 127 | ≈ 0,3 s (0,3 %) | ≈ 4 s (3 %), a cada 300 s |
 | 60 km, 1024 PETs | 68 | ≈ 0,3 s (0,5 %) | ≈ 4 s (6 %), a cada 300 s |
 
-Com a exportação anterior, que crescia com os PETs, a troca a cada passo custaria mais que a própria atmosfera com 1024 PETs. Com a atual, o custo fica pequeno em todas as linhas.
+Com a exportação anterior, que crescia com os PETs, a troca a cada passo custaria mais que a própria atmosfera com 1024 PETs. Com a atual, o custo em 1° fica pequeno em todas as linhas. As contas de 60 km em 1° usam a importação medida com 128 PETs e podem estar subestimadas.
 
 ### 10.2 A resolução da grade de troca
 
-O padrão é 1° (360 × 180), e todos os resultados deste documento são dessa grade. A chave `exchange_res_deg` de `&nuopc_atm` a muda sem recompilar, de 0,25° a 1°, ao mesmo tempo no cap da atmosfera, na malha de fluxo do mediador e na vegetação sintética (`grid_res_deg` continua a mudar só os arquivos de diagnóstico). Outra resolução muda os resultados e pede uma linha de base nova. O teste de 0,5° a 60 km está em `../escala-mpas/README.md`, seção 6.3.
+O padrão é 1° (360 × 180), e os resultados deste documento são dessa grade, salvo onde se diz 0,5°. A chave `exchange_res_deg` de `&nuopc_atm` a muda sem recompilar, de 0,25° a 1°, ao mesmo tempo no cap da atmosfera, na malha de fluxo do mediador e na vegetação sintética (`grid_res_deg` continua a mudar só os arquivos de diagnóstico). Outra resolução muda os resultados e pede uma linha de base nova. O teste de 0,5° a 60 km está em `../escala-mpas/README.md`, seção 6.3.
 
 - **Memória no PET 0.** A exportação recebe ali só as caixas com células, no máximo cerca de 4 MB por campo a 60 km. Na versão anterior, eram 133 MB com 128 PETs e cerca de 1 GB com 1024.
 - **Refinar só a grade de troca não traz detalhe novo.** A malha de 120 km tem menos células (40 962) do que a grade de 1° tem caixas (64 800), e as caixas vazias já são preenchidas pelas vizinhas.
@@ -540,7 +547,7 @@ O padrão é 1° (360 × 180), e todos os resultados deste documento são dessa 
 
 ### 10.3 Consequências para a vegetação
 
-O limite entre custo aceitável e custo elevado, medido aqui, não pode ser levado direto para outra resolução. C0 e C1 já foram medidos com o MONAN a 60 km. Faltam o C2 nessa malha e o oceano na grade operacional, com uma divisão de PETs que os equilibre (seção 10.4). Um modelo de vegetação na malha do MPAS dispensaria a média em caixas, e boa parte destas contas não se aplicaria a ele.
+O limite entre custo aceitável e custo elevado, medido aqui, não pode ser levado direto para outra resolução. C0 e C1 já foram medidos com o MONAN a 60 km. O C2 também, com a troca em 0,5°. Falta o oceano na grade operacional, com uma divisão de PETs que os equilibre (seção 10.4). Um modelo de vegetação na malha do MPAS dispensaria a média em caixas, e boa parte destas contas não se aplicaria a ele.
 
 ### 10.4 Estimativa para a janela operacional de 2 horas
 
@@ -563,13 +570,13 @@ Os nós supõem 128 PETs por nó e nós separados para cada componente.
 
 **Trinta nós bastam?** Pela estimativa, sim, para previsões de até 30 dias: 6 nós dão 27 dias com margem, e 11 nós, 51. A resposta final depende do prazo de previsão, ainda não definido. Assimilação de dados, pré e pós-processamento não estão na conta.
 
-**Efeito da vegetação,** com 6 campos em cada sentido e sem o cálculo dela: a troca (seção 10.1) caberia na espera pelo oceano em todas as linhas.
+**Efeito da vegetação,** com 6 campos em cada sentido e sem o cálculo dela: a troca de hora em hora, medida em 0,5° com 512 e 1024 PETs (2,3 e 3,0 s), caberia na espera pelo oceano estimado. A cada passo de 300 s, não caberia com 1024 PETs (≈ 36 s).
 
 ## 11. O que os resultados indicam para a vegetação
 
 Os tempos de C1 e do C2 foram medidos, com 164 PETs e a exportação otimizada do cap (seção 9.5); a vegetação dentro do MONAN-A e o modo concorrente **não foram testados**, e os seus números são inferências ou estimativas.
 
-### 11.1 Direção preliminar: o custo da troca deixa de excluir o acoplador
+### 11.1 Direção preliminar: decidem a frequência de troca e a resolução
 
 Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
 
@@ -580,7 +587,11 @@ Com 6 campos em cada sentido, só a troca, sem o cálculo da vegetação:
 | a cada 1800 s | ≈ 5,5 s | ≈ 0,6 s | 0,8 % | calculado, proporcional às trocas |
 | a cada 600 s (passo da atmosfera) | 16,8 s | 1,9 s | 2,5 % | medido, uma rodada |
 
-Com a exportação anterior, a troca a cada passo custava 22 % de C0, e a direção preliminar era levar essa parte ao núcleo do MONAN-A. Com a atual, o custo da troca é pequeno em todas as frequências. A escolha passa a depender de outros pontos:
+Com a exportação anterior, a troca a cada passo custava 22 % de C0, e a direção preliminar era levar essa parte ao núcleo do MONAN-A. Com a atual, o custo da troca a 120 km é pequeno em todas as frequências.
+
+**A 60 km, com troca em 0,5°, a frequência volta a pesar.** De hora em hora, a troca custa 1,8 % da atmosfera com 512 PETs e 4,4 % com 1024, e o acoplador é viável. A cada passo de 300 s, custa 23 % com 512 PETs e, por proporção, cerca de metade da atmosfera com 1024. Para processos rápidos, a cada passo, o custo volta a favorecer o núcleo, a menos que o cap seja melhorado.
+
+A escolha depende também de outros pontos:
 
 - **Falta um intervalo de troca próprio.** Hoje a vegetação não pode trocar com mais frequência que o oceano: `dt_veg` só aceita múltiplos de `dt_coupling` (`src/shared/veg_config.F90`), a sequência do driver tem um só laço (`src/driver/esm.F90`), e o cap da atmosfera integra `dt_coupling` inteiro a cada chamada (`src/caps/atmos/mpas_cap_MONAN.F90`). Um laço interno dado por `run_sequence_file` não resolve: a atmosfera avançaria tempo demais. Trocar a cada 600 s obriga todo o sistema a fazê-lo, e C1 sobe de 122 para 174 s por dia. Com um intervalo próprio, o total ficaria perto de 125 s (estimativa), mas é preciso alterar o driver e o cap e validar de novo.
 - **A resposta da vegetação chega com um ciclo de atraso.**
