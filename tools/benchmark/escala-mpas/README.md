@@ -112,7 +112,7 @@ cxip_ux_onload_cb() ... [Fatal] LE resources not recovered during flow control.
 FI_CXI_RX_MATCH_MODE=[hybrid|software] is required
 ```
 
-Não é falta de memória, apesar da dica do `run_esmApp.jaci`. As placas da rede têm um número limitado de entradas (LE) para receber mensagens, e ele se esgotou enquanto o mediador calculava os pesos da rota `ocn2atm_landmask` (`ESMF_FieldRegridStore`). No modo `hybrid`, a recepção passa a ser feita por software quando as entradas acabam. O `roda-c1-perfil.sh` leva a variável até o job e a anota no `benchmark.info`:
+Não é falta de memória, apesar da dica do `run_esmApp.jaci`. As placas da rede têm um número limitado de entradas (LE) para receber mensagens, e ele se esgotou enquanto o mediador calculava os pesos da rota `ocn2atm_landmask` (`ESMF_FieldRegridStore`). No modo `hybrid`, a recepção passa a ser feita por software quando as entradas acabam. O `run_esmApp.jaci` agora escolhe esse modo sozinho acima de 552 PETs, e o `roda-c1-perfil.sh` anota no `benchmark.info` o que foi usado. As rodadas abaixo são anteriores a isso e exportavam a variável, o que ainda funciona e tem precedência:
 
 ```bash
 python3 $E/prepara_acoplado.py ... --pets 1024 --dest $REF/acoplado-60km-hybrid
@@ -123,7 +123,7 @@ FI_CXI_RX_MATCH_MODE=hybrid bash $B/roda-c1-perfil.sh -n 1064 --ppn-atm 128
 python3 $E/extrai_acoplado.py $REF/acoplado-60km $REF/acoplado-60km-hybrid --c0 $REF/escala-60km
 ```
 
-Com o modo `hybrid`, as seis rodadas de 1024 PETs de 01/01/2027 terminaram sem a falha. Como ela é intermitente, isso não prova que nunca volte. Rodadas operacionais com cerca de 1000 PETs ou mais precisam da variável no `run_esmApp.jaci`, que este benchmark não altera.
+Com o modo `hybrid`, as 12 rodadas de 1024 PETs feitas até 02/01/2027 terminaram sem a falha. Como ela é intermitente, isso não prova que nunca volte. O limite de 552 é o maior total que completou rodadas no modo padrão; entre 553 e 1063 PETs nada foi medido, e o script fica do lado seguro. Até 552, o `.pbs` não muda.
 
 ### 6.2 Exportação com envio só das caixas com células
 

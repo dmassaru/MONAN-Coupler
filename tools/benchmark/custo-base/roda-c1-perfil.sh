@@ -19,11 +19,9 @@
 # Variáveis opcionais:
 #   ESMF_RUNTIME_PROFILE_OUTPUT  padrão "TEXT SUMMARY"
 #   FI_CXI_RX_MATCH_MODE         modo de recepção da rede Slingshot: hardware,
-#                                hybrid ou software. Com 1064 PETs, no modo
-#                                padrão, o job abortou às vezes com "LE
-#                                resources not recovered during flow control";
-#                                a própria mensagem pede hybrid ou software.
-#                                O valor é anotado no benchmark.info.
+#                                hybrid ou software. Sem ela, vale a regra do
+#                                run_esmApp.jaci (hybrid acima de 552 PETs). O
+#                                modo do job é anotado no benchmark.info.
 #   ESMF_RUNTIME_PROFILE_PETLIST restringe o TEXT por PET (ex.: "0 127 128 147 148")
 #
 # Custo do próprio perfil: o ESMF mede só as fases dos componentes e
@@ -45,23 +43,20 @@ if compgen -G "logs/PET*.esmApp.log" > /dev/null || [[ -e ESMF_Profile.summary ]
   exit 1
 fi
 
-case "${FI_CXI_RX_MATCH_MODE:-}" in
-  ""|hardware|hybrid|software) ;;
-  *) echo "ERRO: FI_CXI_RX_MATCH_MODE=${FI_CXI_RX_MATCH_MODE}: use hardware, hybrid ou software" >&2; exit 1 ;;
-esac
-
 export ESMF_RUNTIME_PROFILE=ON
 export ESMF_RUNTIME_PROFILE_OUTPUT="${ESMF_RUNTIME_PROFILE_OUTPUT:-TEXT SUMMARY}"
 export BENCH_ROTULO=C1
 export PATH="${AQUI}/shim:${PATH}"
 
 echo "BENCH C1: ESMF_RUNTIME_PROFILE=ON, saída '${ESMF_RUNTIME_PROFILE_OUTPUT}'"
-if [[ -n "${FI_CXI_RX_MATCH_MODE:-}" ]]; then
-  export FI_CXI_RX_MATCH_MODE
-  echo "BENCH C1: FI_CXI_RX_MATCH_MODE=${FI_CXI_RX_MATCH_MODE}"
-  [[ ! -f ../benchmark.info ]] || echo "rede_modo=${FI_CXI_RX_MATCH_MODE}" >> ../benchmark.info
+[[ -z "${FI_CXI_RX_MATCH_MODE:-}" ]] || export FI_CXI_RX_MATCH_MODE
+saida=0
+bash "${COUPLER_ROOT}/run/run_esmApp.jaci" "$@" || saida=$?
+rede="$(sed -n 's/^export FI_CXI_RX_MATCH_MODE=//p' esmApp-integrado.pbs 2>/dev/null || true)"
+if [[ -n "${rede}" && -f ../benchmark.info ]]; then
+  echo "rede_modo=${rede}" >> ../benchmark.info
 fi
-bash "${COUPLER_ROOT}/run/run_esmApp.jaci" "$@"
+[[ ${saida} -eq 0 ]] || exit "${saida}"
 
 if [[ -f ESMF_Profile.summary ]]; then
   echo "BENCH C1: ESMF_Profile.summary gerado"

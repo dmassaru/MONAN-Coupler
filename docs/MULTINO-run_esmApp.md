@@ -250,6 +250,13 @@ bash run_esmApp.jaci -n 384 --pet-order ocn-first
 > dois ranks por core. A opção existe para **medir** o efeito do SMT, não para
 > produção. O modo automático (`--ppn 0`) nunca ultrapassa `PPN_PHYS`.
 
+### Modo de recepção da rede
+
+Acima de **552 PETs** no total, o job usa `FI_CXI_RX_MATCH_MODE=hybrid`. Com
+1064 PETs no modo padrão, duas de três rodadas abortaram por falta de recursos
+na placa de rede. A linha `REDE` do `--check` mostra o modo. Para outro valor
+(`hardware`, `hybrid` ou `software`), exporte a variável antes de submeter.
+
 ### Comparação controlada do SMT
 
 Os dois jobs usam o mesmo número de PETs, a mesma partição METIS e a mesma
